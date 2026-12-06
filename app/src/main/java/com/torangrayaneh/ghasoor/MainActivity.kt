@@ -455,17 +455,28 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
             // ID-1 bank-card geometry. A wider tolerance accommodates strong
             // perspective, portrait camera orientation and rounded card corners.
             val ratio = longSide / shortSide
-            if (ratio !in 1.16..2.08) return
+            // Reject narrow fragments: a clipped half-card often looks like a
+            // plausible rectangle, but its aspect ratio is far from ISO/IEC 7810 ID-1.
+            if (ratio !in 1.28..1.92) return
             val areaFraction = contourArea / imageArea
-            if (areaFraction !in 0.0035..0.88) return
+            // Very small contours are usually text, carpet texture or only one
+            // corner of the card. Do not auto-save them as a complete card.
+            if (areaFraction !in 0.010..0.82) return
             val rectangularity = (contourArea / rectArea).coerceIn(0.0, 1.0)
-            if (rectangularity < 0.42) return
+            if (rectangularity < 0.62) return
 
-            val ratioQuality = kotlin.math.exp(-4.2 * kotlin.math.abs(kotlin.math.ln(ratio / 1.586)))
+            // Check that opposite sides are reasonably consistent. This prevents
+            // a partial edge or an unrelated object from winning the contour score.
+            val widthBalance = minOf(w1, w2) / maxOf(w1, w2).coerceAtLeast(1.0)
+            val heightBalance = minOf(h1, h2) / maxOf(h1, h2).coerceAtLeast(1.0)
+            if (widthBalance < 0.42 || heightBalance < 0.42) return
+
+            val ratioQuality = kotlin.math.exp(-6.0 * kotlin.math.abs(kotlin.math.ln(ratio / 1.586)))
             val sizeQuality = kotlin.math.sqrt(areaFraction.coerceIn(0.0, 1.0))
-            // Prefer a well-filled, card-shaped object, but avoid selecting the
-            // entire background merely because it is the largest contour.
-            val score = ratioQuality * (0.55 + 0.45 * rectangularity) * sizeQuality
+            val shapeQuality = (0.35 + 0.65 * rectangularity) *
+                kotlin.math.sqrt(widthBalance * heightBalance)
+            // Favor complete card-shaped contours; do not choose small fragments.
+            val score = ratioQuality * shapeQuality * sizeQuality
             if (score > bestScore) {
                 bestScore = score
                 bestCorners = ordered
