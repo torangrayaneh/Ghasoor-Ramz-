@@ -391,8 +391,7 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
     val edges = Mat()
     val adaptive = Mat()
     val hierarchy = Mat()
-    val contours = ArrayList<MatOfPoint>()
-    var best: MatOfPoint2f? = null
+        var best: MatOfPoint2f? = null
     var transform: Mat? = null
     try {
         Utils.bitmapToMat(source, input)
@@ -454,7 +453,7 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
                         // Reject unrelated carpet tiles, phone screens and large room edges.
                         if (ratio in 1.28..1.92) {
                             val ratioScore = kotlin.math.exp(-2.7 * kotlin.math.abs(kotlin.math.ln(ratio / 1.586)))
-                            val areaScore = kotlin.math.pow(area / imageArea, 0.72)
+                            val areaScore = Math.pow(area / imageArea, 0.72)
                             val score = areaScore * ratioScore
                             if (score > bestScore) {
                                 best?.release()
@@ -465,7 +464,6 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
                     } else approx.release()
                 } else approx.release()
             }
-            contours.addAll(found.filter { false })
         }
 
         val corners = best?.toArray() ?: return null
@@ -517,7 +515,6 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
     } finally {
         best?.release()
         transform?.release()
-        contours.forEach { it.release() }
         input.release()
         gray.release()
         blurred.release()
