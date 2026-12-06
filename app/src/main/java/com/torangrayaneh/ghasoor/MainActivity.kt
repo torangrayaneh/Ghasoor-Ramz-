@@ -537,16 +537,16 @@ private fun VaultApp(activity: MainActivity) {
                     val ratio = minOf(1f, 1800f / maxOf(original.width, original.height))
                     val resized = if (ratio < 1f) Bitmap.createScaledBitmap(original, (original.width * ratio).toInt(), (original.height * ratio).toInt(), true) else original
                     val cropped = cropBankCardDocument(resized)
-                    val finalBitmap = cropped ?: resized
-                    val output = ByteArrayOutputStream()
-                    finalBitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)
-                    latestCardPhoto = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
-                    cameraErrorMessage = if (cropped != null) {
-                        "کارت شناسایی و حاشیه اضافی حذف شد."
+                    if (cropped != null) {
+                        val output = ByteArrayOutputStream()
+                        cropped.compress(Bitmap.CompressFormat.JPEG, 92, output)
+                        latestCardPhoto = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+                        cameraErrorMessage = "کارت با موفقیت تشخیص داده شد؛ فقط محدوده کارت ذخیره شد."
+                        cropped.recycle()
                     } else {
-                        "کادر کارت به‌طور مطمئن تشخیص داده نشد؛ عکس ذخیره شد. کارت را روی زمینه ساده و متضاد قرار دهید."
+                        latestCardPhoto = null
+                        cameraErrorMessage = "کارت تشخیص داده نشد و هیچ عکسِ حاشیه‌داری ذخیره نشد. کارت را روی سطح ساده و متضاد بگذارید، نور کافی فراهم کنید و تمام چهار گوشه را داخل تصویر بگیرید."
                     }
-                    if (cropped != null) cropped.recycle()
                     if (resized !== original) resized.recycle()
                     original.recycle()
                 } else cameraErrorMessage = "خواندن عکس کارت ممکن نشد؛ دوباره عکس بگیرید."
