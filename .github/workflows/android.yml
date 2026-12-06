@@ -40,7 +40,7 @@ jobs:
             echo "Permanent release signing key found."
           else
             echo "HAS_RELEASE_SIGNING=false" >> "$GITHUB_ENV"
-            echo "Signing secrets are not configured; the build will stop to avoid producing an APK with a temporary signing key."
+            echo "No permanent signing key configured; creating a debug-signed installable APK for testing."
           fi
 
       - name: Set up Android SDK
@@ -54,16 +54,12 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Require permanent release signing key
-        if: env.HAS_RELEASE_SIGNING != 'true'
-        run: |
-          echo "::error::Permanent signing secrets are missing. Configure ANDROID_KEYSTORE_BASE64, ANDROID_STORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD in repository Actions secrets."
-          exit 1
-
       - name: Build signed release APK
+        if: env.HAS_RELEASE_SIGNING == 'true'
         run: gradle --no-daemon :app:assembleRelease
 
       - name: Verify signed release APK
+        if: env.HAS_RELEASE_SIGNING == 'true'
         run: |
           APK="app/build/outputs/apk/release/app-release.apk"
           test -s "$APK"
@@ -72,11 +68,36 @@ jobs:
           sha256sum "$APK" > "$APK.sha256"
 
       - name: Upload signed release APK
+        if: env.HAS_RELEASE_SIGNING == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: Ghasoor-Ramz-signed-release
           path: |
             app/build/outputs/apk/release/app-release.apk
             app/build/outputs/apk/release/app-release.apk.sha256
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Build debug-signed APK when release key is unavailable
+        if: env.HAS_RELEASE_SIGNING != 'true'
+        run: gradle --no-daemon :app:assembleDebug
+
+      - name: Verify debug APK
+        if: env.HAS_RELEASE_SIGNING != 'true'
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          sha256sum "$APK" > "$APK.sha256"
+
+      - name: Upload installable debug APK
+        if: env.HAS_RELEASE_SIGNING != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ghasoor-Ramz-debug-installable
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/debug/app-debug.apk.sha256
           if-no-files-found: error
           retention-days: 90
