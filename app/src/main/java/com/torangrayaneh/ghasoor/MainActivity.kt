@@ -62,7 +62,6 @@ import java.util.Date
 import java.util.Locale
 import androidx.exifinterface.media.ExifInterface
 import org.opencv.android.OpenCVLoader
-import org.opencv.calib3d.Calib3d
 import org.opencv.core.Core
 import org.opencv.core.Mat
 import org.opencv.core.MatOfPoint
@@ -441,7 +440,7 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
             Point((outputWidth - 1).toDouble(), (outputHeight - 1).toDouble()),
             Point(0.0, (outputHeight - 1).toDouble())
         )
-        transform = Calib3d.getPerspectiveTransform(srcPoints, dstPoints)
+        transform = Imgproc.getPerspectiveTransform(srcPoints, dstPoints)
         val warped = Mat()
         Imgproc.warpPerspective(input, warped, transform, Size(outputWidth.toDouble(), outputHeight.toDouble()), Imgproc.INTER_CUBIC)
         val result = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
