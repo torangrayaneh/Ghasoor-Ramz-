@@ -655,7 +655,7 @@ private fun detectIranBank(rawNumber: String): BankMatch? {
     val exact = banks.firstOrNull { number.startsWith(it.first) }
     if (exact != null) return BankMatch(exact.second, exact.third, number.length >= 6)
     if (number.startsWith("6274") && number.length < 6)
-        return BankMatch("احتمالاً بانک اقتصاد نوین", "EN", false)
+        return BankMatch("بانک اقتصاد نوین", "EN", false)
     return null
 }
 
@@ -1370,6 +1370,7 @@ private fun VaultApp(activity: MainActivity) {
                                 }
                             }
                         }
+                        OutlinedTextField(bankName, { bankName = it }, label = { Text("نام بانک (قابل ویرایش)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(cardHolder, { cardHolder = it }, label = { Text("نام صاحب کارت") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(expiry, { expiry = normalizeDigits(it).take(7) }, label = { Text("تاریخ انقضا (ماه/سال)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(cvv2, { cvv2 = normalizeDigits(it).filter { c -> c.isDigit() }.take(4) }, label = { Text("CVV2") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
