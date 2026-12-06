@@ -33,6 +33,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -598,6 +605,7 @@ private fun VaultApp(activity: MainActivity) {
     var cameraFile by remember { mutableStateOf<File?>(null) }
     var latestCardPhoto by remember { mutableStateOf<String?>(null) }
     var cameraErrorMessage by remember { mutableStateOf("") }
+    var pendingManualCrop by remember { mutableStateOf<Bitmap?>(null) }
     var showBackupDialog by remember { mutableStateOf(false) }
     var sessionBackupPassword by remember { mutableStateOf("") }
     var backupMessage by remember { mutableStateOf("") }
@@ -611,16 +619,18 @@ private fun VaultApp(activity: MainActivity) {
                 if (original != null) {
                     val ratio = minOf(1f, 1800f / maxOf(original.width, original.height))
                     val resized = if (ratio < 1f) Bitmap.createScaledBitmap(original, (original.width * ratio).toInt(), (original.height * ratio).toInt(), true) else original
-                    val cropped = cropBankCardDocument(resized)
+                    // Automatic detection is only a convenience. If it fails, open
+                    // the offline manual four-corner crop instead of blocking the user.
+                    val cropped = try { cropBankCardDocument(resized) } catch (_: Exception) { null }
                     if (cropped != null) {
                         val output = ByteArrayOutputStream()
                         cropped.compress(Bitmap.CompressFormat.JPEG, 92, output)
                         latestCardPhoto = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
-                        cameraErrorMessage = "کارت با موفقیت تشخیص داده شد؛ فقط محدوده کارت ذخیره شد."
+                        cameraErrorMessage = "کارت برش داده شد."
                         cropped.recycle()
                     } else {
-                        latestCardPhoto = null
-                        cameraErrorMessage = "کارت تشخیص داده نشد و هیچ عکسِ حاشیه‌داری ذخیره نشد. کارت را روی سطح ساده و متضاد بگذارید، نور کافی فراهم کنید و تمام چهار گوشه را داخل تصویر بگیرید."
+                        pendingManualCrop = resized.copy(Bitmap.Config.ARGB_8888, false)
+                        cameraErrorMessage = "چهار گوشه کارت را در تصویر مشخص کنید؛ عکس کامل ذخیره نمی‌شود."
                     }
                     if (resized !== original) resized.recycle()
                     original.recycle()
@@ -1131,6 +1141,30 @@ private fun VaultApp(activity: MainActivity) {
             confirmButton = { TextButton(onClick = { showAbout = false }) { Text("بستن") } })
     }
 
+    pendingManualCrop?.let { source ->
+        ManualCardCropDialog(
+            source = source,
+            onCancel = {
+                pendingManualCrop = null
+                cameraErrorMessage = "برش کارت لغو شد؛ هیچ تصویری ذخیره نشد."
+            },
+            onConfirm = { points ->
+                val result = manualPerspectiveCrop(source, points)
+                if (result != null) {
+                    val bytes = ByteArrayOutputStream()
+                    result.compress(Bitmap.CompressFormat.JPEG, 94, bytes)
+                    latestCardPhoto = Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+                    cameraErrorMessage = "برش دستی کارت با موفقیت انجام شد."
+                    result.recycle()
+                } else {
+                    cameraErrorMessage = "برش انجام نشد؛ چهار گوشه را دوباره تنظیم کنید."
+                }
+                source.recycle()
+                pendingManualCrop = null
+            }
+        )
+    }
+
     if (showAdd) {
         var title by remember { mutableStateOf(editing?.title ?: "") }
         var category by remember { mutableStateOf(editing?.category ?: if (tab == VaultTab.BANKS) "بانک و کارت بانکی" else "اپلیکیشن و شبکه اجتماعی") }
@@ -1213,6 +1247,78 @@ private fun VaultApp(activity: MainActivity) {
             dismissButton = { TextButton(onClick = { showAdd = false; editing = null }) { Text("انصراف") } }
         )
     }
+}
+
+/**
+ * Manual four-corner crop. Coordinates are normalized to the displayed image
+ * and rectified locally; this path has no Google Play Services dependency.
+ */
+private fun manualPerspectiveCrop(source: Bitmap, normalized: List<Offset>): Bitmap? {
+    if (normalized.size != 4 || !OpenCVLoader.initLocal()) return null
+    val src = Mat()
+    val dst = Mat()
+    val transform = Mat()
+    return try {
+        Utils.bitmapToMat(source, src)
+        val pts = normalized.map { Point((it.x * source.width).toDouble(), (it.y * source.height).toDouble()) }
+        val ordered = arrayOf(pts[0], pts[1], pts[2], pts[3])
+        val w = maxOf(distance(ordered[0], ordered[1]), distance(ordered[3], ordered[2])).toInt().coerceAtLeast(100)
+        val h = maxOf(distance(ordered[0], ordered[3]), distance(ordered[1], ordered[2])).toInt().coerceAtLeast(60)
+        val from = MatOfPoint2f(*ordered)
+        val to = MatOfPoint2f(Point(0.0, 0.0), Point(w.toDouble(), 0.0), Point(w.toDouble(), h.toDouble()), Point(0.0, h.toDouble()))
+        val matrix = Imgproc.getPerspectiveTransform(from, to)
+        Imgproc.warpPerspective(src, dst, matrix, Size(w.toDouble(), h.toDouble()), Imgproc.INTER_CUBIC, Core.BORDER_REPLICATE)
+        Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { Utils.matToBitmap(dst, it) }
+    } catch (_: Exception) { null }
+    finally { src.release(); dst.release(); transform.release() }
+}
+
+@Composable
+private fun ManualCardCropDialog(source: Bitmap, onCancel: () -> Unit, onConfirm: (List<Offset>) -> Unit) {
+    val points = remember(source) {
+        mutableStateListOf(Offset(0.10f, 0.24f), Offset(0.90f, 0.24f), Offset(0.90f, 0.76f), Offset(0.10f, 0.76f))
+    }
+    var active by remember { mutableIntStateOf(-1) }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("برش دستی کارت بانکی") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("چهار دایره طلایی را دقیقاً روی چهار گوشه کارت بکشید. فقط محدوده داخل خطوط ذخیره می‌شود.", color = Muted)
+                BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(source.width.toFloat() / source.height.toFloat())) {
+                    val w = constraints.maxWidth.toFloat()
+                    val h = constraints.maxHeight.toFloat()
+                    Image(bitmap = source.asImageBitmap(), contentDescription = "تصویر برای برش دستی", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+                    Canvas(Modifier.fillMaxSize().pointerInput(w, h) {
+                        detectDragGestures(
+                            onDragStart = { pos ->
+                                active = points.indices.minByOrNull { i ->
+                                    val dx = points[i].x * w - pos.x
+                                    val dy = points[i].y * h - pos.y
+                                    dx * dx + dy * dy
+                                } ?: -1
+                            },
+                            onDrag = { change, drag ->
+                                change.consume()
+                                if (active >= 0) {
+                                    val p = points[active]
+                                    points[active] = Offset((p.x + drag.x / w).coerceIn(0f, 1f), (p.y + drag.y / h).coerceIn(0f, 1f))
+                                }
+                            },
+                            onDragEnd = { active = -1 }
+                        )
+                    }) {
+                        val p = points.map { Offset(it.x * size.width, it.y * size.height) }
+                        val path = Path().apply { moveTo(p[0].x, p[0].y); for (i in 1..3) lineTo(p[i].x, p[i].y); close() }
+                        drawPath(path, Gold, style = Stroke(width = 4.dp.toPx()))
+                        p.forEach { drawCircle(Gold, radius = 13.dp.toPx(), center = it); drawCircle(Navy, radius = 5.dp.toPx(), center = it) }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onConfirm(points.toList()) }) { Text("برش و ذخیره") } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("لغو") } }
+    )
 }
 
 @Composable
