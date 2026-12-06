@@ -396,18 +396,21 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
         Utils.bitmapToMat(source, input)
         Imgproc.cvtColor(input, gray, Imgproc.COLOR_RGBA2GRAY)
         Imgproc.GaussianBlur(gray, blurred, Size(5.0, 5.0), 0.0)
-        Imgproc.Canny(blurred, edges, 55.0, 170.0)
-        Imgproc.dilate(edges, edges, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(3.0, 3.0)))
+        Imgproc.Canny(blurred, edges, 35.0, 120.0)
+        val kernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0))
+        Imgproc.morphologyEx(edges, edges, Imgproc.MORPH_CLOSE, kernel)
+        Imgproc.dilate(edges, edges, kernel)
+        kernel.release()
         edges.copyTo(contourInput)
-        Imgproc.findContours(contourInput, contours, Mat(), Imgproc.RETR_LIST, Imgproc.CHAIN_APPROX_SIMPLE)
+        Imgproc.findContours(contourInput, contours, Mat(), Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE)
 
         val imageArea = (source.width * source.height).toDouble()
-        var bestArea = imageArea * 0.12
+        var bestArea = imageArea * 0.035
         for (contour in contours) {
             val curve = MatOfPoint2f(*contour.toArray())
             val perimeter = Imgproc.arcLength(curve, true)
             val approx = MatOfPoint2f()
-            Imgproc.approxPolyDP(curve, approx, 0.02 * perimeter, true)
+            Imgproc.approxPolyDP(curve, approx, 0.025 * perimeter, true)
             curve.release()
             if (approx.total() == 4L && Imgproc.contourArea(approx) > bestArea) {
                 val polygon = MatOfPoint(*approx.toArray())
