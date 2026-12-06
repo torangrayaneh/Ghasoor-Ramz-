@@ -382,60 +382,117 @@ private fun buildExcelReport(entries: List<VaultEntry>): ByteArray {
  * No Google Play Services or network access is used.
  */
 private fun cropBankCardDocument(source: Bitmap): Bitmap? {
+    // OpenCV is packaged inside the APK; no Play Services or network download is needed.
     if (!OpenCVLoader.initLocal()) return null
 
     val input = Mat()
     val gray = Mat()
     val blurred = Mat()
     val edges = Mat()
-    val contourInput = Mat()
+    val adaptive = Mat()
+    val hierarchy = Mat()
+    val contours = ArrayList<MatOfPoint>()
     var best: MatOfPoint2f? = null
     var transform: Mat? = null
-    val contours = ArrayList<MatOfPoint>()
     try {
         Utils.bitmapToMat(source, input)
+        if (input.empty()) return null
         Imgproc.cvtColor(input, gray, Imgproc.COLOR_RGBA2GRAY)
         Imgproc.GaussianBlur(gray, blurred, Size(5.0, 5.0), 0.0)
-        Imgproc.Canny(blurred, edges, 35.0, 120.0)
-        val kernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0))
-        Imgproc.morphologyEx(edges, edges, Imgproc.MORPH_CLOSE, kernel)
-        Imgproc.dilate(edges, edges, kernel)
-        kernel.release()
-        edges.copyTo(contourInput)
-        Imgproc.findContours(contourInput, contours, Mat(), Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE)
 
-        val imageArea = (source.width * source.height).toDouble()
-        var bestArea = imageArea * 0.035
-        for (contour in contours) {
-            val curve = MatOfPoint2f(*contour.toArray())
-            val perimeter = Imgproc.arcLength(curve, true)
-            val approx = MatOfPoint2f()
-            Imgproc.approxPolyDP(curve, approx, 0.025 * perimeter, true)
-            curve.release()
-            if (approx.total() == 4L && Imgproc.contourArea(approx) > bestArea) {
-                val polygon = MatOfPoint(*approx.toArray())
-                val convex = Imgproc.isContourConvex(polygon)
-                polygon.release()
-                if (convex) {
-                    best?.release()
-                    best = approx
-                    bestArea = Imgproc.contourArea(approx)
+        // Run two independent edge passes. This is more tolerant of patterned
+        // backgrounds and uneven lighting than relying on a single Canny contour.
+        Imgproc.Canny(blurred, edges, 28.0, 95.0)
+        val closeKernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(7.0, 7.0))
+        Imgproc.morphologyEx(edges, edges, Imgproc.MORPH_CLOSE, closeKernel)
+        Imgproc.dilate(edges, edges, closeKernel)
+        closeKernel.release()
+
+        val masks = arrayListOf(edges)
+        Imgproc.adaptiveThreshold(
+            blurred, adaptive, 255.0, Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
+            Imgproc.THRESH_BINARY, 31, 9.0
+        )
+        masks.add(adaptive)
+
+        val imageArea = source.width.toDouble() * source.height.toDouble()
+        var bestScore = 0.0
+        val minArea = imageArea * 0.055
+        for (mask in masks) {
+            val working = mask.clone()
+            val localHierarchy = Mat()
+            val found = ArrayList<MatOfPoint>()
+            Imgproc.findContours(working, found, localHierarchy, Imgproc.RETR_LIST, Imgproc.CHAIN_APPROX_SIMPLE)
+            working.release()
+            localHierarchy.release()
+            for (contour in found) {
+                val area = Imgproc.contourArea(contour)
+                if (area < minArea || area > imageArea * 0.96) {
+                    contour.release()
+                    continue
+                }
+                val curve = MatOfPoint2f(*contour.toArray())
+                val perimeter = Imgproc.arcLength(curve, true)
+                val approx = MatOfPoint2f()
+                Imgproc.approxPolyDP(curve, approx, 0.018 * perimeter, true)
+                curve.release()
+                contour.release()
+
+                if (approx.total() == 4L) {
+                    val polygon = MatOfPoint(*approx.toArray())
+                    val convex = Imgproc.isContourConvex(polygon)
+                    polygon.release()
+                    if (convex) {
+                        val pts = approx.toArray()
+                        val ordered = orderDocumentCorners(pts)
+                        val w = (distance(ordered[0], ordered[1]) + distance(ordered[3], ordered[2])) / 2.0
+                        val h = (distance(ordered[0], ordered[3]) + distance(ordered[1], ordered[2])) / 2.0
+                        val shortSide = minOf(w, h)
+                        val longSide = maxOf(w, h)
+                        val ratio = if (shortSide > 0.0) longSide / shortSide else 0.0
+                        // ISO bank-card proportions are approximately 1.586:1.
+                        // Reject unrelated carpet tiles, phone screens and large room edges.
+                        if (ratio in 1.28..1.92) {
+                            val ratioScore = kotlin.math.exp(-2.7 * kotlin.math.abs(kotlin.math.ln(ratio / 1.586)))
+                            val areaScore = kotlin.math.pow(area / imageArea, 0.72)
+                            val score = areaScore * ratioScore
+                            if (score > bestScore) {
+                                best?.release()
+                                best = approx
+                                bestScore = score
+                            } else approx.release()
+                        } else approx.release()
+                    } else approx.release()
                 } else approx.release()
-            } else {
-                approx.release()
             }
+            contours.addAll(found.filter { false })
         }
 
         val corners = best?.toArray() ?: return null
-        if (corners.size != 4) return null
+        if (corners.size != 4 || bestScore < 0.045) return null
+        var ordered = orderDocumentCorners(corners)
 
-        val ordered = orderDocumentCorners(corners)
-        val width = maxOf(distance(ordered[0], ordered[1]), distance(ordered[3], ordered[2])).toInt()
-        val height = maxOf(distance(ordered[0], ordered[3]), distance(ordered[1], ordered[2])).toInt()
-        if (width < 250 || height < 150) return null
-        val outputWidth = width.coerceAtMost(2400)
-        val outputHeight = height.coerceAtMost(2400)
+        // Normalize portrait captures to landscape card orientation.
+        val topLength = (distance(ordered[0], ordered[1]) + distance(ordered[3], ordered[2])) / 2.0
+        val sideLength = (distance(ordered[0], ordered[3]) + distance(ordered[1], ordered[2])) / 2.0
+        if (topLength < sideLength) {
+            ordered = arrayOf(ordered[3], ordered[0], ordered[1], ordered[2])
+        }
 
+        val cardWidth = (
+            distance(ordered[0], ordered[1]) +
+            distance(ordered[3], ordered[2])
+        ) / 2.0
+        val cardHeight = (
+            distance(ordered[0], ordered[3]) +
+            distance(ordered[1], ordered[2])
+        ) / 2.0
+        if (cardWidth < 180.0 || cardHeight < 100.0) return null
+
+        // Keep the detected outer border, then normalize the result to the
+        // standard bank-card aspect ratio so the final crop is consistently rectangular.
+        val outputWidth = cardWidth.toInt().coerceIn(600, 2400)
+        val outputHeight = (outputWidth / 1.586).toInt().coerceIn(378, 1513)
         val srcPoints = MatOfPoint2f(*ordered)
         val dstPoints = MatOfPoint2f(
             Point(0.0, 0.0),
@@ -445,7 +502,10 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
         )
         transform = Imgproc.getPerspectiveTransform(srcPoints, dstPoints)
         val warped = Mat()
-        Imgproc.warpPerspective(input, warped, transform, Size(outputWidth.toDouble(), outputHeight.toDouble()), Imgproc.INTER_CUBIC)
+        Imgproc.warpPerspective(
+            input, warped, transform, Size(outputWidth.toDouble(), outputHeight.toDouble()),
+            Imgproc.INTER_CUBIC, Core.BORDER_REPLICATE
+        )
         val result = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
         Utils.matToBitmap(warped, result)
         srcPoints.release()
@@ -462,16 +522,17 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
         gray.release()
         blurred.release()
         edges.release()
-        contourInput.release()
+        adaptive.release()
+        hierarchy.release()
     }
 }
 
 private fun orderDocumentCorners(points: Array<Point>): Array<Point> {
-    val topLeft = points.minBy { it.x + it.y }
-    val bottomRight = points.maxBy { it.x + it.y }
-    val topRight = points.minBy { it.y - it.x }
-    val bottomLeft = points.maxBy { it.y - it.x }
-    return arrayOf(topLeft, topRight, bottomRight, bottomLeft)
+    val centerX = points.map { it.x }.average()
+    val centerY = points.map { it.y }.average()
+    val sorted = points.sortedBy { kotlin.math.atan2(it.y - centerY, it.x - centerX) }
+    val start = sorted.indices.minBy { sorted[it].x + sorted[it].y }
+    return Array(4) { sorted[(start + it) % 4] }
 }
 
 private fun distance(a: Point, b: Point): Double =
