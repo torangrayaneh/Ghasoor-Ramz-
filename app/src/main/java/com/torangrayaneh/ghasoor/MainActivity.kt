@@ -485,11 +485,10 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
                     // edges are partly hidden by glare or texture. It is accepted
                     // only after strict aspect/area/fill checks above.
                     val rotated = Imgproc.minAreaRect(curve)
-                    val box = MatOfPoint2f()
-                    rotated.points(box)
+                    val boxPoints = Array(4) { Point() }
+                    rotated.points(boxPoints)
                     val rectArea = rotated.size.width * rotated.size.height
-                    consider(box.toArray(), area, rectArea)
-                    box.release()
+                    consider(boxPoints, area, rectArea)
                     curve.release()
                 }
                 contour.release()
