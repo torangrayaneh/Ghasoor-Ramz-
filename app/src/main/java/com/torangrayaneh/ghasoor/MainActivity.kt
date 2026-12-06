@@ -1007,7 +1007,17 @@ private fun VaultApp(activity: MainActivity) {
     } else {
         Scaffold(containerColor = Navy, topBar = {
             TopAppBar(
-                title = { Column { Text("گاوصندوق رمز من", fontWeight = FontWeight.Bold, color = Cream); Text("مدیریت امن اطلاعات محرمانه", style = MaterialTheme.typography.labelSmall, color = Muted) } },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Surface(shape = RoundedCornerShape(12.dp), color = Gold.copy(alpha = 0.13f)) {
+                            Icon(Icons.Filled.Shield, null, tint = Gold, modifier = Modifier.padding(8.dp).size(25.dp))
+                        }
+                        Column {
+                            Text("گاوصندوق رمز من", fontWeight = FontWeight.Bold, color = Cream)
+                            Text("مرکز مدیریت اطلاعات محرمانه", style = MaterialTheme.typography.labelSmall, color = Muted)
+                        }
+                    }
+                },
                 actions = {
                     IconButton(onClick = { showChangePasswordDialog = true; currentMasterInput = ""; newMasterInput = ""; confirmMasterInput = ""; changePasswordMessage = "" }) {
                         Icon(Icons.Filled.Key, "تغییر رمز ورود", tint = Gold)
@@ -1652,16 +1662,32 @@ private fun Metric(label: String, value: String) {
 }
 @Composable
 private fun VaultCard(content: @Composable ColumnScope.() -> Unit) {
-    Surface(color = Panel, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+    Surface(
+        color = Panel,
+        shape = RoundedCornerShape(22.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Gold.copy(alpha = 0.16f)),
+        shadowElevation = 3.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(9.dp), content = content)
     }
 }
 @Composable
 private fun QuickTile(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier, onClick: () -> Unit) {
-    Card(onClick = onClick, modifier = modifier.height(104.dp), colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+    Card(
+        onClick = onClick,
+        modifier = modifier.height(112.dp),
+        colors = CardDefaults.cardColors(containerColor = Panel),
+        shape = RoundedCornerShape(20.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Gold.copy(alpha = 0.22f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
         Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(icon, null, tint = Gold, modifier = Modifier.size(28.dp))
-            Spacer(Modifier.height(8.dp)); Text(label, color = Cream, fontWeight = FontWeight.SemiBold)
+            Surface(shape = RoundedCornerShape(14.dp), color = Gold.copy(alpha = 0.12f)) {
+                Icon(icon, null, tint = Gold, modifier = Modifier.padding(9.dp).size(27.dp))
+            }
+            Spacer(Modifier.height(9.dp))
+            Text(label, color = Cream, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
         }
     }
 }
