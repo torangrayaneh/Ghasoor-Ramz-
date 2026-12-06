@@ -60,9 +60,6 @@ import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
-import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
-import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 
 private val Navy = Color(0xFF0B1220)
 private val Panel = Color(0xFF151F30)
@@ -109,15 +106,8 @@ class MainActivity : FragmentActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 1201) {
             cameraResultCallback?.invoke(resultCode == android.app.Activity.RESULT_OK)
-        } else if (requestCode == 1203) {
-            val bytes = if (resultCode == RESULT_OK) try {
-                val result = GmsDocumentScanningResult.fromActivityResultIntent(data)
-                result?.pages?.firstOrNull()?.imageUri?.let { imageUri ->
-                    contentResolver.openInputStream(imageUri)?.use { it.readBytes() }
-                }
-            } catch (_: Exception) { null } else null
-            documentScanResultCallback?.invoke(bytes)
-            documentScanResultCallback = null
+        } else if (requestCode == 1301 || requestCode == 1302 || requestCode == 1303 || requestCode == 1304) {
+            documentResultCallback?.invoke(requestCode, if (resultCode == RESULT_OK) data?.data else null)
         } else if (requestCode == 1301 || requestCode == 1302 || requestCode == 1303 || requestCode == 1304) {
             documentResultCallback?.invoke(requestCode, if (resultCode == RESULT_OK) data?.data else null)
         }
@@ -538,22 +528,11 @@ private fun VaultApp(activity: MainActivity) {
             cameraFile?.delete(); cameraFile = null
         }
     }
+    // Use Android's installed camera app directly. This avoids the Google Play services
+    // document-scanner module, which can fail to download on some devices.
     val launchCamera: () -> Unit = {
-        try {
-            val options = GmsDocumentScannerOptions.Builder()
-                .setGalleryImportAllowed(false)
-                .setPageLimit(1)
-                .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
-                .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
-                .build()
-            cameraErrorMessage = "اسکنر کارت در حال آماده‌سازی است…"
-            GmsDocumentScanning.getClient(options).getStartScanIntent(activity)
-                .addOnSuccessListener { sender ->
-                    try { activity.startIntentSenderForResult(sender, 1203, null, 0, 0, 0) }
-                    catch (_: Exception) { launchLegacyCamera() }
-                }
-                .addOnFailureListener { launchLegacyCamera() }
-        } catch (_: Exception) { launchLegacyCamera() }
+        cameraErrorMessage = "دوربین گوشی باز می‌شود؛ کارت را کامل و از روبه‌رو داخل کادر بگیرید."
+        launchLegacyCamera()
     }
     if (!unlocked) {
         Box(Modifier.fillMaxSize().background(Navy).padding(24.dp), contentAlignment = Alignment.Center) {
