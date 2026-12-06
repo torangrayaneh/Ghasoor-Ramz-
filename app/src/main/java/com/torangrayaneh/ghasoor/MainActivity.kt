@@ -419,7 +419,10 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
         // Phone camera JPEGs often have rounded card corners, glare and noisy
         // edges. A single polygon tolerance misses these; try progressively
         // looser approximations and accept a wider but still card-like ratio.
-        val minArea = imageArea * 0.025
+        // Reject room-scale surfaces (tables, rugs, floors). A bank card should
+        // occupy a meaningful but not nearly full portion of the camera frame.
+        val minArea = imageArea * 0.045
+        val maxCardArea = imageArea * 0.72
         for (mask in masks) {
             val working = mask.clone()
             val localHierarchy = Mat()
@@ -429,7 +432,7 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
             localHierarchy.release()
             for (contour in found) {
                 val area = Imgproc.contourArea(contour)
-                if (area < minArea || area > imageArea * 0.985) {
+                if (area < minArea || area > maxCardArea) {
                     contour.release()
                     continue
                 }
@@ -453,8 +456,10 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
                             val shortSide = minOf(w, h)
                             val longSide = maxOf(w, h)
                             val ratio = if (shortSide > 0.0) longSide / shortSide else 0.0
-                            if (ratio in 1.18..2.15) {
-                                val ratioScore = kotlin.math.exp(-2.2 * kotlin.math.abs(kotlin.math.ln(ratio / 1.586)))
+                            // ID-1 bank cards have a fixed 1.586 aspect ratio.
+                            // Do not accept generic landscape rectangles such as rugs or tables.
+                            if (ratio in 1.48..1.70) {
+                                val ratioScore = kotlin.math.exp(-6.0 * kotlin.math.abs(kotlin.math.ln(ratio / 1.586)))
                                 val areaScore = Math.pow(area / imageArea, 0.68)
                                 val score = areaScore * ratioScore
                                 if (score > bestScore) {
