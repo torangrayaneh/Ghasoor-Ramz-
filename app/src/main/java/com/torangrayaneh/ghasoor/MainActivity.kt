@@ -398,6 +398,9 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
     val blurred = Mat()
     val edges = Mat()
     val adaptive = Mat()
+    val otsu = Mat()
+    val otsuInverse = Mat()
+    val adaptiveInverse = Mat()
     var perspective: Mat? = null
     var bestCorners: Array<Point>? = null
     var bestScore = 0.0
@@ -419,10 +422,17 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
             blurred, adaptive, 255.0, Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
             Imgproc.THRESH_BINARY, 35, 7.0
         )
+        // Additional global-threshold passes are important for matte cards on
+        // textured backgrounds; the inverse masks catch dark cards on bright tables.
+        Imgproc.threshold(blurred, otsu, 0.0, 255.0, Imgproc.THRESH_BINARY or Imgproc.THRESH_OTSU)
+        Imgproc.threshold(blurred, otsuInverse, 0.0, 255.0, Imgproc.THRESH_BINARY_INV or Imgproc.THRESH_OTSU)
+        Imgproc.threshold(adaptive, adaptiveInverse, 0.0, 255.0, Imgproc.THRESH_BINARY_INV)
 
         val imageArea = input.cols().toDouble() * input.rows().toDouble()
-        val minArea = imageArea * 0.012
-        val maxArea = imageArea * 0.78
+        // Camera apps often return compressed/resized images. Accept smaller
+        // contours, then validate them by bank-card geometry and fill ratio.
+        val minArea = imageArea * 0.004
+        val maxArea = imageArea * 0.88
 
         fun consider(points: Array<Point>, contourArea: Double, rectArea: Double) {
             if (points.size != 4 || rectArea <= 0.0) return
@@ -440,15 +450,16 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
             val height = (h1 + h2) / 2.0
             val shortSide = minOf(width, height)
             val longSide = maxOf(width, height)
-            if (shortSide < 55.0) return
+            if (shortSide < 38.0) return
 
-            // ID-1 bank-card geometry; allow perspective and rounded corners.
+            // ID-1 bank-card geometry. A wider tolerance accommodates strong
+            // perspective, portrait camera orientation and rounded card corners.
             val ratio = longSide / shortSide
-            if (ratio !in 1.28..1.94) return
+            if (ratio !in 1.16..2.08) return
             val areaFraction = contourArea / imageArea
-            if (areaFraction !in 0.010..0.80) return
+            if (areaFraction !in 0.0035..0.88) return
             val rectangularity = (contourArea / rectArea).coerceIn(0.0, 1.0)
-            if (rectangularity < 0.58) return
+            if (rectangularity < 0.42) return
 
             val ratioQuality = kotlin.math.exp(-4.2 * kotlin.math.abs(kotlin.math.ln(ratio / 1.586)))
             val sizeQuality = kotlin.math.sqrt(areaFraction.coerceIn(0.0, 1.0))
@@ -461,7 +472,7 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
             }
         }
 
-        for (mask in listOf(edges, adaptive)) {
+        for (mask in listOf(edges, adaptive, adaptiveInverse, otsu, otsuInverse)) {
             val working = mask.clone()
             val hierarchy = Mat()
             val contours = ArrayList<MatOfPoint>()
@@ -503,7 +514,7 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
         }
 
         val corners = bestCorners ?: return null
-        if (bestScore < 0.035) return null
+        if (bestScore < 0.012) return null
         var ordered = corners
         val top = (distance(ordered[0], ordered[1]) + distance(ordered[3], ordered[2])) / 2.0
         val side = (distance(ordered[0], ordered[3]) + distance(ordered[1], ordered[2])) / 2.0
@@ -542,6 +553,9 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
         blurred.release()
         edges.release()
         adaptive.release()
+        otsu.release()
+        otsuInverse.release()
+        adaptiveInverse.release()
     }
 }
 
