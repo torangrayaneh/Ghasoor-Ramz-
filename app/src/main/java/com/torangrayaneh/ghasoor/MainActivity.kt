@@ -60,6 +60,17 @@ import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.exifinterface.media.ExifInterface
+import org.opencv.android.OpenCVLoader
+import org.opencv.calib3d.Calib3d
+import org.opencv.core.Core
+import org.opencv.core.Mat
+import org.opencv.core.MatOfPoint
+import org.opencv.core.MatOfPoint2f
+import org.opencv.core.Point
+import org.opencv.core.Size
+import org.opencv.imgproc.Imgproc
+import org.opencv.android.Utils
 
 private val Navy = Color(0xFF0B1220)
 private val Panel = Color(0xFF151F30)
@@ -365,6 +376,127 @@ private fun buildExcelReport(entries: List<VaultEntry>): ByteArray {
     return output.toByteArray()
 }
 
+
+/**
+ * Detects the largest plausible four-corner document contour and rectifies it
+ * locally. Returns null when a reliable quadrilateral cannot be found.
+ * No Google Play Services or network access is used.
+ */
+private fun cropBankCardDocument(source: Bitmap): Bitmap? {
+    if (!OpenCVLoader.initLocal()) return null
+
+    val input = Mat()
+    val gray = Mat()
+    val blurred = Mat()
+    val edges = Mat()
+    val contourInput = Mat()
+    var best: MatOfPoint2f? = null
+    var transform: Mat? = null
+    val contours = ArrayList<MatOfPoint>()
+    try {
+        Utils.bitmapToMat(source, input)
+        Imgproc.cvtColor(input, gray, Imgproc.COLOR_RGBA2GRAY)
+        Imgproc.GaussianBlur(gray, blurred, Size(5.0, 5.0), 0.0)
+        Imgproc.Canny(blurred, edges, 55.0, 170.0)
+        Imgproc.dilate(edges, edges, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(3.0, 3.0)))
+        edges.copyTo(contourInput)
+        Imgproc.findContours(contourInput, contours, Mat(), Imgproc.RETR_LIST, Imgproc.CHAIN_APPROX_SIMPLE)
+
+        val imageArea = (source.width * source.height).toDouble()
+        var bestArea = imageArea * 0.12
+        for (contour in contours) {
+            val curve = MatOfPoint2f(*contour.toArray())
+            val perimeter = Imgproc.arcLength(curve, true)
+            val approx = MatOfPoint2f()
+            Imgproc.approxPolyDP(curve, approx, 0.02 * perimeter, true)
+            curve.release()
+            if (approx.total() == 4L && Imgproc.contourArea(approx) > bestArea) {
+                val polygon = MatOfPoint(*approx.toArray())
+                val convex = Imgproc.isContourConvex(polygon)
+                polygon.release()
+                if (convex) {
+                    best?.release()
+                    best = approx
+                    bestArea = Imgproc.contourArea(approx)
+                } else approx.release()
+            } else {
+                approx.release()
+            }
+        }
+
+        val corners = best?.toArray() ?: return null
+        if (corners.size != 4) return null
+
+        val ordered = orderDocumentCorners(corners)
+        val width = maxOf(distance(ordered[0], ordered[1]), distance(ordered[3], ordered[2])).toInt()
+        val height = maxOf(distance(ordered[0], ordered[3]), distance(ordered[1], ordered[2])).toInt()
+        if (width < 250 || height < 150) return null
+        val outputWidth = width.coerceAtMost(2400)
+        val outputHeight = height.coerceAtMost(2400)
+
+        val srcPoints = MatOfPoint2f(*ordered)
+        val dstPoints = MatOfPoint2f(
+            Point(0.0, 0.0),
+            Point((outputWidth - 1).toDouble(), 0.0),
+            Point((outputWidth - 1).toDouble(), (outputHeight - 1).toDouble()),
+            Point(0.0, (outputHeight - 1).toDouble())
+        )
+        transform = Calib3d.getPerspectiveTransform(srcPoints, dstPoints)
+        val warped = Mat()
+        Imgproc.warpPerspective(input, warped, transform, Size(outputWidth.toDouble(), outputHeight.toDouble()), Imgproc.INTER_CUBIC)
+        val result = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
+        Utils.matToBitmap(warped, result)
+        srcPoints.release()
+        dstPoints.release()
+        warped.release()
+        return result
+    } catch (_: Exception) {
+        return null
+    } finally {
+        best?.release()
+        transform?.release()
+        contours.forEach { it.release() }
+        input.release()
+        gray.release()
+        blurred.release()
+        edges.release()
+        contourInput.release()
+    }
+}
+
+private fun orderDocumentCorners(points: Array<Point>): Array<Point> {
+    val topLeft = points.minBy { it.x + it.y }
+    val bottomRight = points.maxBy { it.x + it.y }
+    val topRight = points.minBy { it.y - it.x }
+    val bottomLeft = points.maxBy { it.y - it.x }
+    return arrayOf(topLeft, topRight, bottomRight, bottomLeft)
+}
+
+private fun distance(a: Point, b: Point): Double =
+    kotlin.math.hypot(a.x - b.x, a.y - b.y)
+
+private fun decodeUprightBitmap(file: File): Bitmap? {
+    val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return null
+    return try {
+        val orientation = ExifInterface(file.absolutePath).getAttributeInt(
+            ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL
+        )
+        val matrix = android.graphics.Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+        }
+        if (matrix.isIdentity) bitmap else Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true).also {
+            if (it !== bitmap) bitmap.recycle()
+        }
+    } catch (_: Exception) {
+        bitmap
+    }
+}
+
 private enum class VaultTab(val title: String) {
     HOME("خانه"), BANKS("بانک‌ها"), APPS("برنامه‌ها"), HISTORY("سوابق رمزها"), REPORTS("گزارش‌ها")
 }
@@ -401,13 +533,21 @@ private fun VaultApp(activity: MainActivity) {
         activity.cameraResultCallback = { success: Boolean ->
             val file = cameraFile
             if (success && file != null && file.exists() && file.length() > 0L) {
-                val original = BitmapFactory.decodeFile(file.absolutePath)
+                val original = decodeUprightBitmap(file)
                 if (original != null) {
-                    val ratio = minOf(1f, 1280f / maxOf(original.width, original.height))
+                    val ratio = minOf(1f, 1800f / maxOf(original.width, original.height))
                     val resized = if (ratio < 1f) Bitmap.createScaledBitmap(original, (original.width * ratio).toInt(), (original.height * ratio).toInt(), true) else original
+                    val cropped = cropBankCardDocument(resized)
+                    val finalBitmap = cropped ?: resized
                     val output = ByteArrayOutputStream()
-                    resized.compress(Bitmap.CompressFormat.JPEG, 78, output)
+                    finalBitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)
                     latestCardPhoto = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+                    cameraErrorMessage = if (cropped != null) {
+                        "کارت شناسایی و حاشیه اضافی حذف شد."
+                    } else {
+                        "کادر کارت به‌طور مطمئن تشخیص داده نشد؛ عکس ذخیره شد. کارت را روی زمینه ساده و متضاد قرار دهید."
+                    }
+                    if (cropped != null) cropped.recycle()
                     if (resized !== original) resized.recycle()
                     original.recycle()
                 } else cameraErrorMessage = "خواندن عکس کارت ممکن نشد؛ دوباره عکس بگیرید."
