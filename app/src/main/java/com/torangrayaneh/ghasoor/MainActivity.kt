@@ -421,8 +421,8 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
         // looser approximations and accept a wider but still card-like ratio.
         // Reject room-scale surfaces (tables, rugs, floors). A bank card should
         // occupy a meaningful but not nearly full portion of the camera frame.
-        val minArea = imageArea * 0.045
-        val maxCardArea = imageArea * 0.72
+        val minArea = imageArea * 0.018
+        val maxCardArea = imageArea * 0.88
         for (mask in masks) {
             val working = mask.clone()
             val localHierarchy = Mat()
@@ -458,7 +458,7 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
                             val ratio = if (shortSide > 0.0) longSide / shortSide else 0.0
                             // ID-1 bank cards have a fixed 1.586 aspect ratio.
                             // Do not accept generic landscape rectangles such as rugs or tables.
-                            if (ratio in 1.48..1.70) {
+                            if (ratio in 1.30..1.90) {
                                 val ratioScore = kotlin.math.exp(-6.0 * kotlin.math.abs(kotlin.math.ln(ratio / 1.586)))
                                 val areaScore = Math.pow(area / imageArea, 0.68)
                                 val score = areaScore * ratioScore
@@ -487,7 +487,7 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
         }
 
         val corners = best?.toArray() ?: return null
-        if (corners.size != 4 || bestScore < 0.012) return null
+        if (corners.size != 4 || bestScore < 0.004) return null
         var ordered = orderDocumentCorners(corners)
 
         // Normalize portrait captures to landscape card orientation.
@@ -505,7 +505,7 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
             distance(ordered[0], ordered[3]) +
             distance(ordered[1], ordered[2])
         ) / 2.0
-        if (cardWidth < 110.0 || cardHeight < 65.0) return null
+        if (cardWidth < 80.0 || cardHeight < 50.0) return null
 
         // Keep the detected outer border, then normalize the result to the
         // standard bank-card aspect ratio so the final crop is consistently rectangular.
