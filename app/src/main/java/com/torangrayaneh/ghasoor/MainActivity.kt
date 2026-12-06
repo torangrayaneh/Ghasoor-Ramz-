@@ -416,7 +416,10 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
 
         val imageArea = source.width.toDouble() * source.height.toDouble()
         var bestScore = 0.0
-        val minArea = imageArea * 0.055
+        // Phone camera JPEGs often have rounded card corners, glare and noisy
+        // edges. A single polygon tolerance misses these; try progressively
+        // looser approximations and accept a wider but still card-like ratio.
+        val minArea = imageArea * 0.025
         for (mask in masks) {
             val working = mask.clone()
             val localHierarchy = Mat()
@@ -426,48 +429,60 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
             localHierarchy.release()
             for (contour in found) {
                 val area = Imgproc.contourArea(contour)
-                if (area < minArea || area > imageArea * 0.96) {
+                if (area < minArea || area > imageArea * 0.985) {
                     contour.release()
                     continue
                 }
                 val curve = MatOfPoint2f(*contour.toArray())
                 val perimeter = Imgproc.arcLength(curve, true)
-                val approx = MatOfPoint2f()
-                Imgproc.approxPolyDP(curve, approx, 0.018 * perimeter, true)
-                curve.release()
                 contour.release()
 
-                if (approx.total() == 4L) {
-                    val polygon = MatOfPoint(*approx.toArray())
-                    val convex = Imgproc.isContourConvex(polygon)
-                    polygon.release()
-                    if (convex) {
-                        val pts = approx.toArray()
-                        val ordered = orderDocumentCorners(pts)
-                        val w = (distance(ordered[0], ordered[1]) + distance(ordered[3], ordered[2])) / 2.0
-                        val h = (distance(ordered[0], ordered[3]) + distance(ordered[1], ordered[2])) / 2.0
-                        val shortSide = minOf(w, h)
-                        val longSide = maxOf(w, h)
-                        val ratio = if (shortSide > 0.0) longSide / shortSide else 0.0
-                        // ISO bank-card proportions are approximately 1.586:1.
-                        // Reject unrelated carpet tiles, phone screens and large room edges.
-                        if (ratio in 1.28..1.92) {
-                            val ratioScore = kotlin.math.exp(-2.7 * kotlin.math.abs(kotlin.math.ln(ratio / 1.586)))
-                            val areaScore = Math.pow(area / imageArea, 0.72)
-                            val score = areaScore * ratioScore
-                            if (score > bestScore) {
-                                best?.release()
-                                best = approx
-                                bestScore = score
-                            } else approx.release()
-                        } else approx.release()
-                    } else approx.release()
-                } else approx.release()
+                // Rounded rectangles and slightly broken borders may need a
+                // larger epsilon before OpenCV reduces the outline to 4 points.
+                for (epsilon in doubleArrayOf(0.012, 0.020, 0.030, 0.045)) {
+                    val approx = MatOfPoint2f()
+                    Imgproc.approxPolyDP(curve, approx, epsilon * perimeter, true)
+                    if (approx.total() == 4L) {
+                        val polygon = MatOfPoint(*approx.toArray())
+                        val convex = Imgproc.isContourConvex(polygon)
+                        polygon.release()
+                        if (convex) {
+                            val ordered = orderDocumentCorners(approx.toArray())
+                            val w = (distance(ordered[0], ordered[1]) + distance(ordered[3], ordered[2])) / 2.0
+                            val h = (distance(ordered[0], ordered[3]) + distance(ordered[1], ordered[2])) / 2.0
+                            val shortSide = minOf(w, h)
+                            val longSide = maxOf(w, h)
+                            val ratio = if (shortSide > 0.0) longSide / shortSide else 0.0
+                            if (ratio in 1.18..2.15) {
+                                val ratioScore = kotlin.math.exp(-2.2 * kotlin.math.abs(kotlin.math.ln(ratio / 1.586)))
+                                val areaScore = Math.pow(area / imageArea, 0.68)
+                                val score = areaScore * ratioScore
+                                if (score > bestScore) {
+                                    best?.release()
+                                    best = approx
+                                    bestScore = score
+                                } else {
+                                    approx.release()
+                                }
+                            } else {
+                                approx.release()
+                            }
+                            // A valid four-corner approximation is sufficient for
+                            // this contour; don't retain duplicate versions of it.
+                            break
+                        } else {
+                            approx.release()
+                        }
+                    } else {
+                        approx.release()
+                    }
+                }
+                curve.release()
             }
         }
 
         val corners = best?.toArray() ?: return null
-        if (corners.size != 4 || bestScore < 0.045) return null
+        if (corners.size != 4 || bestScore < 0.012) return null
         var ordered = orderDocumentCorners(corners)
 
         // Normalize portrait captures to landscape card orientation.
@@ -485,7 +500,7 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
             distance(ordered[0], ordered[3]) +
             distance(ordered[1], ordered[2])
         ) / 2.0
-        if (cardWidth < 180.0 || cardHeight < 100.0) return null
+        if (cardWidth < 110.0 || cardHeight < 65.0) return null
 
         // Keep the detected outer border, then normalize the result to the
         // standard bank-card aspect ratio so the final crop is consistently rectangular.
