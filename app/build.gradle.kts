@@ -12,8 +12,8 @@ android {
         applicationId = "com.torangrayaneh.ghasoor"
         minSdk = 23
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.6"
+        versionCode = 8
+        versionName = "1.7"
     }
 
     // Release APKs must always use the same private keystore.
