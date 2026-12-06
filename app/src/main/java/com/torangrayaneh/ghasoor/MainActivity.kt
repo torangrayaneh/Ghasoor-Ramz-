@@ -20,6 +20,8 @@ import androidx.activity.compose.setContent
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -1336,9 +1338,22 @@ private fun VaultApp(activity: MainActivity) {
         }
         AlertDialog(
             onDismissRequest = { showAdd = false; editing = null },
-            title = { Text(if (editing == null) "افزودن اطلاعات جدید" else "ویرایش اطلاعات") },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(shape = RoundedCornerShape(14.dp), color = Gold.copy(alpha = 0.14f)) {
+                        Icon(Icons.Filled.CreditCard, contentDescription = null, tint = Gold, modifier = Modifier.padding(10.dp))
+                    }
+                    Column {
+                        Text(if (editing == null) "افزودن کارت بانکی" else "ویرایش کارت بانکی", color = Cream, fontWeight = FontWeight.Bold)
+                        Text("اطلاعات کارت را اسکن یا دستی وارد کنید", color = Muted, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     OutlinedTextField(title, { title = it }, label = { Text("عنوان؛ مثلاً بانک ملت") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     var expanded by remember { mutableStateOf(false) }
                     Box {
@@ -1350,6 +1365,57 @@ private fun VaultApp(activity: MainActivity) {
                         }
                     }
                     if (category == "بانک و کارت بانکی") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(18.dp),
+                            color = Panel,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Gold.copy(alpha = 0.35f))
+                        ) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.DocumentScanner, contentDescription = null, tint = Gold)
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text("اسکن هوشمند کارت", color = Cream, fontWeight = FontWeight.SemiBold)
+                                        Text("عکاسی، برش کارت و استخراج اطلاعات", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                                Button(
+                                    onClick = {
+                                        if (ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                            launchCamera()
+                                        } else {
+                                            activity.cameraPermissionResultCallback = { granted ->
+                                                if (granted) launchCamera()
+                                                else cameraErrorMessage = "برای عکس‌برداری باید دسترسی دوربین را مجاز کنید."
+                                            }
+                                            ActivityCompat.requestPermissions(activity, arrayOf(Manifest.permission.CAMERA), 1202)
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Navy),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Icon(Icons.Filled.CameraAlt, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (cardPhoto.isBlank()) "عکاسی و اسکن کارت" else "اسکن مجدد کارت", fontWeight = FontWeight.Bold)
+                                }
+                                if (cameraErrorMessage.isNotBlank()) Text(cameraErrorMessage, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                if (cardPhoto.isNotBlank()) {
+                                    Text("عکس کارت ثبت شده است؛ می‌توانید دوباره اسکن یا حذف کنید.", color = Gold, style = MaterialTheme.typography.bodySmall)
+                                    val previewBytes = remember(cardPhoto) { Base64.decode(cardPhoto, Base64.NO_WRAP) }
+                                    val previewBitmap = remember(cardPhoto) {
+                                        BitmapFactory.decodeByteArray(previewBytes, 0, previewBytes.size)?.asImageBitmap()
+                                    }
+                                    if (previewBitmap != null) {
+                                        Image(bitmap = previewBitmap, contentDescription = "پیش‌نمایش کارت بانکی",
+                                            modifier = Modifier.fillMaxWidth().height(120.dp), contentScale = ContentScale.Fit)
+                                    }
+                                    TextButton(onClick = { cardPhoto = "" }) { Text("حذف عکس کارت") }
+                                }
+                            }
+                        }
+                        Text("اطلاعات کارت", color = Gold, fontWeight = FontWeight.SemiBold)
                         OutlinedTextField(cardNumber, { value ->
                             cardNumber = normalizeDigits(value).filter { it.isDigit() }.take(16)
                             val match = detectIranBank(cardNumber)
@@ -1380,38 +1446,6 @@ private fun VaultApp(activity: MainActivity) {
                         OutlinedTextField(secret, { secret = it }, label = { Text("رمز یا اطلاعات محرمانه") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
                     OutlinedTextField(note, { note = it }, label = { Text("یادداشت") }, modifier = Modifier.fillMaxWidth())
-                    if (category == "بانک و کارت بانکی") {
-                        OutlinedButton(onClick = {
-                            if (ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                                launchCamera()
-                            } else {
-                                activity.cameraPermissionResultCallback = { granted ->
-                                    if (granted) launchCamera()
-                                    else cameraErrorMessage = "برای عکس‌برداری باید دسترسی دوربین را مجاز کنید."
-                                }
-                                ActivityCompat.requestPermissions(activity, arrayOf(Manifest.permission.CAMERA), 1202)
-                            }
-                        }, modifier = Modifier.fillMaxWidth()) {
-                            Icon(Icons.Filled.CameraAlt, null); Spacer(Modifier.width(8.dp)); Text(if (cardPhoto.isBlank()) "عکس‌برداری از کارت" else "گرفتن عکس جدید")
-                        }
-                        if (cameraErrorMessage.isNotBlank()) Text(cameraErrorMessage, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                        if (cardPhoto.isNotBlank()) {
-                            Text("پیش‌نمایش عکس کارت؛ تصویر همراه اطلاعات گاوصندوق رمزگذاری می‌شود.", color = Gold, style = MaterialTheme.typography.bodySmall)
-                            val previewBytes = remember(cardPhoto) { Base64.decode(cardPhoto, Base64.NO_WRAP) }
-                            val previewBitmap = remember(cardPhoto) {
-                                BitmapFactory.decodeByteArray(previewBytes, 0, previewBytes.size)?.asImageBitmap()
-                            }
-                            if (previewBitmap != null) {
-                                Image(
-                                    bitmap = previewBitmap,
-                                    contentDescription = "پیش‌نمایش کارت بانکی",
-                                    modifier = Modifier.fillMaxWidth().height(130.dp),
-                                    contentScale = ContentScale.Fit
-                                )
-                            }
-                            TextButton(onClick = { cardPhoto = "" }) { Text("حذف عکس کارت") }
-                        }
-                    }
                 }
             },
             confirmButton = {
