@@ -669,17 +669,82 @@ private data class CardOcrFields(
     val cardHolder: String = ""
 )
 
+private fun normalizeOcrDigits(raw: String): String {
+    val base = normalizeDigits(raw).replace('ـ', ' ')
+    // OCR often confuses visually similar glyphs on embossed/low-contrast card digits.
+    return base.split(Regex("\\s+")).joinToString(" ") { token ->
+        val digitCount = token.count { it.isDigit() }
+        if (digitCount >= 8) token.map { ch ->
+            when (ch) {
+                'O', 'o', 'Q' -> '0'
+                'I', 'l', '|' -> '1'
+                'S' -> '5'
+                'B' -> '8'
+                else -> ch
+            }
+        }.joinToString("") else token
+    }
+}
+
+/** Produces independent local OCR views; all processing stays on-device. */
+private fun createCardOcrVariants(source: Bitmap): List<Bitmap> {
+    val variants = ArrayList<Bitmap>()
+    variants.add(source)
+    val scale = if (source.width < 1200) 2f else 1f
+    val width = (source.width * scale).toInt().coerceAtMost(2400)
+    val height = (source.height * scale).toInt().coerceAtMost(1600)
+    val enlarged = Bitmap.createScaledBitmap(source, width, height, true)
+    if (enlarged !== source) variants.add(enlarged)
+
+    val pixels = IntArray(width * height)
+    enlarged.getPixels(pixels, 0, width, 0, 0, width, height)
+    val gray = IntArray(pixels.size)
+    val binary = IntArray(pixels.size)
+    for (i in pixels.indices) {
+        val c = pixels[i]
+        val luminance = ((android.graphics.Color.red(c) * 299 +
+            android.graphics.Color.green(c) * 587 +
+            android.graphics.Color.blue(c) * 114) / 1000)
+        val contrast = (((luminance - 128) * 1.55f) + 128f).toInt().coerceIn(0, 255)
+        gray[i] = android.graphics.Color.rgb(contrast, contrast, contrast)
+        val threshold = if (contrast > 158) 255 else 0
+        binary[i] = android.graphics.Color.rgb(threshold, threshold, threshold)
+    }
+    variants.add(Bitmap.createBitmap(gray, width, height, Bitmap.Config.ARGB_8888))
+    variants.add(Bitmap.createBitmap(binary, width, height, Bitmap.Config.ARGB_8888))
+    return variants.distinctBy { System.identityHashCode(it) }
+}
+
 private fun parseCardOcrText(rawText: String): CardOcrFields {
-    val text = normalizeDigits(rawText).replace('ـ', ' ')
-    val pan = Regex("(?<!\\d)(?:\\d[ -]?){15}\\d(?!\\d)").findAll(text)
-        .map { it.value.filter(Char::isDigit) }
-        .firstOrNull { it.length == 16 && isValidCardNumber(it) }.orEmpty()
+    val text = normalizeOcrDigits(rawText)
+    val panPattern = Regex("(?<!\\d)(?:\\d[\\s-]*){15}\\d(?!\\d)")
+    val panCandidates = LinkedHashSet<String>()
+    panPattern.findAll(text).forEach { match ->
+        match.value.filter(Char::isDigit).takeIf { it.length == 16 }?.let(panCandidates::add)
+    }
+    // Some OCR engines split the PAN across separate text lines or return it as one run.
+    val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    val lineGroups = lines + lines.zipWithNext().map { (a, b) -> "$a $b" }
+    for (line in lineGroups) {
+        val digits = line.filter(Char::isDigit)
+        if (digits.length in 16..20) {
+            for (start in 0..(digits.length - 16)) panCandidates.add(digits.substring(start, start + 16))
+        }
+    }
+    val pan = panCandidates.firstOrNull(::isValidCardNumber)
+        ?: panCandidates.firstOrNull().orEmpty()
+
     val expiry = Regex("(?<!\\d)(0[1-9]|1[0-2])\\s*[/.-]\\s*(\\d{2,4})(?!\\d)")
-        .find(text)?.value?.replace(" ", "").orEmpty()
-    val iban = Regex("(?i)IR\\s*[0-9]{2}(?:\\s*[0-9]){22}").find(text)
-        ?.value?.let { "IR" + it.filter(Char::isDigit) }.orEmpty()
-    val cvv = Regex("(?i)(?:CVV2|CVV|CVC)\\s*[:：-]?\\s*([0-9]{3,4})")
-        .find(text)?.groupValues?.getOrNull(1).orEmpty()
+        .find(text)?.value?.replace(Regex("\\s+"), "").orEmpty()
+    val ibanMatch = Regex("(?i)IR\\s*[0-9]{2}(?:\\s*[0-9]){22}").find(text)
+    val iban = ibanMatch?.value?.let { "IR" + it.filter(Char::isDigit) }.orEmpty()
+
+    val cvvPatterns = listOf(
+        Regex("(?i)C\\s*V\\s*V\\s*2?\\s*[:：#-]?\\s*([0-9]{3,4})"),
+        Regex("(?i)C\\s*V\\s*C\\s*[:：#-]?\\s*([0-9]{3,4})"),
+        Regex("(?i)(?:کد\\s*امنیتی|رمز\\s*کارت)\\s*[:：#-]?\\s*([0-9]{3,4})")
+    )
+    val cvv = cvvPatterns.firstNotNullOfOrNull { it.find(text)?.groupValues?.getOrNull(1) }.orEmpty()
     val holder = Regex("(?im)(?:CARD\\s*HOLDER|HOLDER|NAME)\\s*[:：-]\\s*([A-Z][A-Z ]{3,30})")
         .find(text)?.groupValues?.getOrNull(1)?.trim().orEmpty()
     return CardOcrFields(pan, expiry, cvv, iban, holder)
@@ -1303,9 +1368,12 @@ private fun VaultApp(activity: MainActivity) {
                     val raw = Base64.decode(cardPhoto, Base64.NO_WRAP)
                     val bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.size)
                     if (bitmap != null) {
-                        ocrRecognizer.process(InputImage.fromBitmap(bitmap, 0))
-                            .addOnSuccessListener { result ->
-                                val parsed = parseCardOcrText(result.text)
+                        val variants = createCardOcrVariants(bitmap)
+                        val recognizedTexts = ArrayList<String>()
+                        lateinit var runOcrPass: (Int) -> Unit
+                        runOcrPass = { index ->
+                            if (index >= variants.size) {
+                                val parsed = parseCardOcrText(recognizedTexts.joinToString("\\n"))
                                 if (cardNumber.isBlank() && parsed.cardNumber.isNotBlank()) cardNumber = parsed.cardNumber
                                 if (expiry.isBlank() && parsed.expiry.isNotBlank()) expiry = parsed.expiry
                                 if (cvv2.isBlank() && parsed.cvv2.isNotBlank()) cvv2 = parsed.cvv2
@@ -1316,13 +1384,26 @@ private fun VaultApp(activity: MainActivity) {
                                     bankName = match.name
                                     if (title.isBlank() || title == editing?.title) title = match.name
                                 }
-                                cameraErrorMessage = if (parsed.cardNumber.isNotBlank()) "اطلاعات قابل تشخیص استخراج شد؛ لطفاً بازبینی کنید." else "عکس ثبت شد؛ شماره کارت را در صورت نیاز دستی وارد کنید."
-                                bitmap.recycle()
+                                val found = listOf(parsed.cardNumber, parsed.expiry, parsed.cvv2, parsed.iban, parsed.cardHolder).count { it.isNotBlank() }
+                                cameraErrorMessage = when {
+                                    found >= 3 -> "اسکن چندمرحله‌ای انجام شد؛ اطلاعات استخراج‌شده را بررسی کنید."
+                                    found > 0 -> "بخشی از اطلاعات استخراج شد؛ موارد خالی را بررسی یا دستی تکمیل کنید."
+                                    else -> "متن کارت به‌طور مطمئن خوانده نشد؛ تصویر واضح‌تر یا ورود دستی را انتخاب کنید."
+                                }
+                                variants.forEach { if (it !== bitmap && !it.isRecycled) it.recycle() }
+                                if (!bitmap.isRecycled) bitmap.recycle()
+                            } else {
+                                ocrRecognizer.process(InputImage.fromBitmap(variants[index], 0))
+                                    .addOnSuccessListener { result ->
+                                        if (result.text.isNotBlank()) recognizedTexts.add(result.text)
+                                        runOcrPass(index + 1)
+                                    }
+                                    .addOnFailureListener { runOcrPass(index + 1) }
                             }
-                            .addOnFailureListener {
-                                cameraErrorMessage = "عکس ذخیره شد؛ تشخیص متن ناموفق بود. اطلاعات را دستی وارد کنید."
-                                bitmap.recycle()
-                            }
+                        }
+                        runOcrPass(0)
+                    } else {
+                        cameraErrorMessage = "تصویر کارت قابل بازخوانی نیست؛ دوباره عکس بگیرید."
                     }
                 } catch (_: Exception) {
                     cameraErrorMessage = "عکس موجود است؛ استخراج خودکار انجام نشد. اطلاعات را دستی وارد کنید."
