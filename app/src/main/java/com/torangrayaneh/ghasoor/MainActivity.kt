@@ -1444,7 +1444,7 @@ private fun VaultApp(activity: MainActivity) {
                             editing = null
                             Toast.makeText(activity, "اطلاعات کارت با موفقیت ذخیره شد.", Toast.LENGTH_SHORT).show()
                         } catch (e: Exception) {
-                            Toast.makeText(activity, "ذخیره ناموفق بود: \${e.localizedMessage ?: "خطای حافظه"}", Toast.LENGTH_LONG).show()
+                            Toast.makeText(activity, "ذخیره ناموفق بود: ${e.localizedMessage ?: "خطای حافظه"}", Toast.LENGTH_LONG).show()
                         }
                     } else {
                         Toast.makeText(activity, if (title.isBlank()) "عنوان را وارد کنید." else "حداقل شماره کارت یا عکس کارت را وارد کنید.", Toast.LENGTH_SHORT).show()
@@ -1579,14 +1579,14 @@ private fun EntryCard(entry: VaultEntry, reveal: Boolean, toggle: () -> Unit, ed
             IconButton(onClick = edit) { Icon(Icons.Filled.Edit, "ویرایش", tint = Muted) }
         }
         if (entry.category == "بانک و کارت بانکی") {
-            if (entry.bankName.isNotBlank()) Text("بانک: \${entry.bankName}", color = Gold, fontWeight = FontWeight.SemiBold)
+            if (entry.bankName.isNotBlank()) Text("بانک: ${entry.bankName}", color = Gold, fontWeight = FontWeight.SemiBold)
             val pan = entry.cardNumber.ifBlank { entry.username }
-            if (pan.isNotBlank()) Text("شماره کارت: \${if (reveal) pan else "•••• •••• •••• " + pan.takeLast(4)}", color = Muted)
-            if (entry.cardHolder.isNotBlank()) Text("صاحب کارت: \${entry.cardHolder}", color = Muted)
-            if (entry.expiry.isNotBlank()) Text("انقضا: \${entry.expiry}", color = Muted)
-            if (entry.cvv2.isNotBlank()) Text("CVV2: \${if (reveal) entry.cvv2 else "•••"}", color = Muted)
-            if (entry.iban.isNotBlank()) Text("شبا: \${if (reveal) entry.iban else entry.iban.take(6) + "••••••••••••••••••"}", color = Muted)
-        } else if (entry.username.isNotBlank()) Text("شناسه: \${entry.username}", color = Muted)
+            if (pan.isNotBlank()) Text("شماره کارت: ${if (reveal) pan else "•••• •••• •••• " + pan.takeLast(4)}", color = Muted)
+            if (entry.cardHolder.isNotBlank()) Text("صاحب کارت: ${entry.cardHolder}", color = Muted)
+            if (entry.expiry.isNotBlank()) Text("انقضا: ${entry.expiry}", color = Muted)
+            if (entry.cvv2.isNotBlank()) Text("CVV2: ${if (reveal) entry.cvv2 else "•••"}", color = Muted)
+            if (entry.iban.isNotBlank()) Text("شبا: ${if (reveal) entry.iban else entry.iban.take(6) + "••••••••••••••••••"}", color = Muted)
+        } else if (entry.username.isNotBlank()) Text("شناسه: ${entry.username}", color = Muted)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(if (reveal) entry.secret else "••••••••", color = Cream, modifier = Modifier.weight(1f))
             IconButton(onClick = toggle) { Icon(if (reveal) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, "نمایش یا پنهان کردن رمز", tint = Gold) }
