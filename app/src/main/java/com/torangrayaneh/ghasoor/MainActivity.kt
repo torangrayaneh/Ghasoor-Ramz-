@@ -81,10 +81,13 @@ import org.opencv.imgproc.Imgproc
 import org.opencv.android.Utils
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.googlecode.tesseract.android.TessBaseAPI
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import androidx.compose.ui.res.painterResource
 
 private val Navy = Color(0xFF0B1220)
@@ -966,10 +969,28 @@ private fun recognizePersianText(context: Context, bitmap: Bitmap): String = syn
     }
 }
 
+
+/** Run the bundled Latin ML Kit recognizer as a cancellable coroutine. */
+private suspend fun recognizeLatinText(recognizer: TextRecognizer, bitmap: Bitmap): String =
+    suspendCancellableCoroutine { continuation ->
+        recognizer.process(InputImage.fromBitmap(bitmap, 0))
+            .addOnSuccessListener { result ->
+                if (continuation.isActive) continuation.resume(result.text)
+            }
+            .addOnFailureListener {
+                if (continuation.isActive) continuation.resume("")
+            }
+    }
+
 private fun extractBackCvvCandidate(raw: String): String {
-    val candidates = raw.lines().map { it.trim() }
-        .filter { it.matches(Regex("[0-9۰-۹٠-٩]{3,4}")) }
-        .map { normalizeDigits(it) }.distinct()
+    val normalized = normalizeOcrDigits(raw)
+    // Prefer a labelled value (CVV2/CVC) even when OCR leaves it on the same line
+    // as the signature label or inserts spaces between the Latin characters.
+    val labelled = Regex("(?i)C\\s*V\\s*V\\s*2?[^0-9]{0,12}([0-9]{3,4})|C\\s*V\\s*C[^0-9]{0,12}([0-9]{3,4})|(?:کد\\s*امنیتی|رمز\\s*کارت)[^0-9]{0,12}([0-9]{3,4})")
+        .find(normalized)
+    if (labelled != null) return labelled.groupValues.drop(1).firstOrNull { it.isNotBlank() }.orEmpty()
+    val candidates = normalized.lines().map { it.trim() }
+        .filter { it.matches(Regex("[0-9]{3,4}")) }.distinct()
     return candidates.singleOrNull().orEmpty()
 }
 
@@ -1697,13 +1718,32 @@ private fun VaultApp(activity: MainActivity) {
                     val rawBack = Base64.decode(cardBackPhoto, Base64.NO_WRAP)
                     val backBitmap = BitmapFactory.decodeByteArray(rawBack, 0, rawBack.size)
                     if (backBitmap != null) {
-                        val backText = withContext(Dispatchers.IO) { recognizePersianText(activity, backBitmap) }
-                        val parsedBack = parseCardOcrText(backText)
-                        if (cvv2.isBlank()) cvv2 = parsedBack.cvv2.ifBlank { extractBackCvvCandidate(backText) }
-                        if (iban.isBlank() && isValidIranianIban(parsedBack.iban)) iban = parsedBack.iban
-                        if (cardHolder.isBlank() && parsedBack.cardHolder.isNotBlank()) cardHolder = parsedBack.cardHolder
+                        // Reverse sides often print CVV2/CVC in Latin characters.
+                        // Run Persian Tesseract plus ML Kit Latin OCR across independent
+                        // rotations/contrast variants; never rely on Persian OCR alone.
+                        val persianBackText = withContext(Dispatchers.IO) { recognizePersianText(activity, backBitmap) }
+                        val backVariants = createCardOcrVariants(backBitmap)
+                        val backTexts = ArrayList<String>()
+                        if (persianBackText.isNotBlank()) backTexts.add(persianBackText)
+                        try {
+                            for (variant in backVariants) {
+                                val recognized = recognizeLatinText(ocrRecognizer, variant)
+                                if (recognized.isNotBlank()) backTexts.add(recognized)
+                            }
+                        } finally {
+                            backVariants.forEach { if (it !== backBitmap && !it.isRecycled) it.recycle() }
+                        }
+                        val parsedBackCandidates = backTexts.map(::parseCardOcrText)
+                        val parsedBack = parsedBackCandidates.firstOrNull { it.cvv2.isNotBlank() }
+                            ?: parsedBackCandidates.firstOrNull() ?: CardOcrFields()
+                        if (cvv2.isBlank()) {
+                            cvv2 = parsedBackCandidates.firstOrNull { it.cvv2.isNotBlank() }?.cvv2
+                                ?: backTexts.asSequence().map(::extractBackCvvCandidate).firstOrNull { it.isNotBlank() }.orEmpty()
+                        }
+                        if (iban.isBlank()) iban = parsedBackCandidates.firstOrNull { isValidIranianIban(it.iban) }?.iban.orEmpty()
+                        if (cardHolder.isBlank()) cardHolder = parsedBackCandidates.firstOrNull { it.cardHolder.isNotBlank() }?.cardHolder.orEmpty()
                         cameraErrorMessage = if (cvv2.isNotBlank()) "پشت کارت اسکن شد؛ CVV2 استخراج شد، لطفاً بررسی کنید."
-                            else "پشت کارت ذخیره شد؛ اگر CVV2 خوانده نشد، آن را دستی وارد کنید."
+                            else "پشت کارت ذخیره شد؛ CVV2 خوانده نشد؛ آن را بررسی و در صورت نیاز دستی وارد کنید."
                         backBitmap.recycle()
                     }
                 } catch (_: Exception) {
@@ -1734,7 +1774,7 @@ private fun VaultApp(activity: MainActivity) {
             },
             text = {
                 Column(
-                    modifier = Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()),
+                    modifier = Modifier.heightIn(max = 290.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedTextField(title, { title = it }, label = { Text("عنوان؛ مثلاً بانک ملت") }, singleLine = true, modifier = Modifier.fillMaxWidth())
