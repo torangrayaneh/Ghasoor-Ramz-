@@ -150,20 +150,24 @@ class MainActivity : FragmentActivity() {
     }
 
     fun startCardDocumentScanner() {
+        // BASE mode is lighter and more stable on devices with limited Play Services support.
         val options = GmsDocumentScannerOptions.Builder()
             .setGalleryImportAllowed(false)
             .setPageLimit(1)
             .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
-            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_BASE)
             .build()
 
-        GmsDocumentScanning.getClient(options).getStartScanIntent(this)
+        GmsDocumentScanning.getClient(options)
+            .getStartScanIntent(this)
             .addOnSuccessListener { intentSender ->
                 documentScannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
             }
             .addOnFailureListener { error ->
+                val msg = error.localizedMessage ?: "سرویس اسکنر گوگل در دسترس نیست"
                 documentScannerErrorCallback?.invoke(
-                    "راه‌اندازی اسکنر گوگل ناموفق بود: ${error.localizedMessage ?: "سرویس اسکنر در دسترس نیست"}"
+                    "راه‌اندازی اسکنر ناموفق بود ($msg).\n" +
+                    "لطفاً Google Play Services را به‌روزرسانی کنید؛ دوربین جایگزین به‌صورت خودکار باز می‌شود."
                 )
             }
     }
