@@ -806,18 +806,35 @@ private fun parseCardOcrText(rawText: String): CardOcrFields {
     panPattern.findAll(text).forEach { match ->
         match.value.filter(Char::isDigit).takeIf { it.length == 16 }?.let(panCandidates::add)
     }
-    // Some OCR engines split the PAN across separate text lines or return it as one run.
+    // OCR frequently splits a printed PAN into four separate 4-digit rows/blocks.
+    // Join up to four neighbouring numeric lines before validating candidates.
     val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
-    val lineGroups = lines + lines.zipWithNext().map { (a, b) -> "$a $b" }
-    for (line in lineGroups) {
+    for (line in lines) {
         val digits = line.filter(Char::isDigit)
         if (digits.length in 16..20) {
             for (start in 0..(digits.length - 16)) panCandidates.add(digits.substring(start, start + 16))
         }
     }
-    // Never auto-fill a 16-digit sequence unless it passes the PAN checksum.
-    // This prevents unrelated document IDs and concatenated OCR fragments being saved as a card number.
-    val pan = panCandidates.firstOrNull(::isValidCardNumber).orEmpty()
+    for (windowSize in 2..4) {
+        if (lines.size >= windowSize) {
+            for (start in 0..(lines.size - windowSize)) {
+                val joined = lines.subList(start, start + windowSize).joinToString("") { line ->
+                    line.filter(Char::isDigit)
+                }
+                if (joined.length in 16..20) {
+                    for (offset in 0..(joined.length - 16)) {
+                        panCandidates.add(joined.substring(offset, offset + 16))
+                    }
+                }
+            }
+        }
+    }
+    // Prefer a checksum-valid PAN. If OCR misreads one embossed digit, allow a
+    // 16-digit candidate only when its BIN matches a known Iranian bank prefix;
+    // this keeps the form useful without accepting arbitrary document numbers.
+    val pan = panCandidates.firstOrNull(::isValidCardNumber)
+        ?: panCandidates.firstOrNull { it.length == 16 && detectIranBank(it) != null }
+        ?: ""
 
     // Iranian cards commonly print the Solar Hijri expiry as YYYY/MM (for example 1406/03),
     // while some cards use MM/YY. Accept both layouts without swapping their digits.
