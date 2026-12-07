@@ -476,19 +476,19 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
             val ratio = longSide / shortSide
             // Reject narrow fragments: a clipped half-card often looks like a
             // plausible rectangle, but its aspect ratio is far from ISO/IEC 7810 ID-1.
-            if (ratio !in 1.28..1.92) return
+            if (ratio !in 1.18..2.10) return
             val areaFraction = contourArea / imageArea
             // Very small contours are usually text, carpet texture or only one
             // corner of the card. Do not auto-save them as a complete card.
-            if (areaFraction !in 0.010..0.82) return
+            if (areaFraction !in 0.006..0.90) return
             val rectangularity = (contourArea / rectArea).coerceIn(0.0, 1.0)
-            if (rectangularity < 0.62) return
+            if (rectangularity < 0.48) return
 
             // Check that opposite sides are reasonably consistent. This prevents
             // a partial edge or an unrelated object from winning the contour score.
             val widthBalance = minOf(w1, w2) / maxOf(w1, w2).coerceAtLeast(1.0)
             val heightBalance = minOf(h1, h2) / maxOf(h1, h2).coerceAtLeast(1.0)
-            if (widthBalance < 0.42 || heightBalance < 0.42) return
+            if (widthBalance < 0.30 || heightBalance < 0.30) return
 
             val ratioQuality = kotlin.math.exp(-6.0 * kotlin.math.abs(kotlin.math.ln(ratio / 1.586)))
             val sizeQuality = kotlin.math.sqrt(areaFraction.coerceIn(0.0, 1.0))
@@ -544,7 +544,7 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
         }
 
         val corners = bestCorners ?: return null
-        if (bestScore < 0.012) return null
+        if (bestScore < 0.006) return null
         var ordered = corners
         val top = (distance(ordered[0], ordered[1]) + distance(ordered[3], ordered[2])) / 2.0
         val side = (distance(ordered[0], ordered[3]) + distance(ordered[1], ordered[2])) / 2.0
@@ -652,7 +652,8 @@ private fun detectIranBank(rawNumber: String): BankMatch? {
         Triple("505416", "بانک گردشگری", "G"),
         Triple("636214", "بانک آینده", "A"),
         Triple("505785", "بانک ایران‌زمین", "IZ"),
-        Triple("606373", "بانک قرض‌الحسنه مهر ایران", "ME")
+        Triple("606373", "بانک قرض‌الحسنه مهر ایران", "ME"),
+        Triple("639607", "بانک سرمایه", "S")
     )
     val exact = banks.firstOrNull { number.startsWith(it.first) }
     if (exact != null) return BankMatch(exact.second, exact.third, number.length >= 6)
@@ -734,7 +735,9 @@ private fun parseCardOcrText(rawText: String): CardOcrFields {
     val pan = panCandidates.firstOrNull(::isValidCardNumber)
         ?: panCandidates.firstOrNull().orEmpty()
 
-    val expiry = Regex("(?<!\\d)(0[1-9]|1[0-2])\\s*[/.-]\\s*(\\d{2,4})(?!\\d)")
+    // Iranian cards commonly print the Solar Hijri expiry as YYYY/MM (for example 1406/03),
+    // while some cards use MM/YY. Accept both layouts without swapping their digits.
+    val expiry = Regex("(?<!\\d)(?:(?:13|14)\\d{2}\\s*[/.-]\\s*(?:0?[1-9]|1[0-2])|(?:0[1-9]|1[0-2])\\s*[/.-]\\s*\\d{2,4})(?!\\d)")
         .find(text)?.value?.replace(Regex("\\s+"), "").orEmpty()
     val ibanMatch = Regex("(?i)IR\\s*[0-9]{2}(?:\\s*[0-9]){22}").find(text)
     val iban = ibanMatch?.value?.let { "IR" + it.filter(Char::isDigit) }.orEmpty()
@@ -1543,18 +1546,23 @@ private fun VaultApp(activity: MainActivity) {
                 TextButton(onClick = {
                     val isBankCard = category == "بانک و کارت بانکی"
                     val hasBankData = cardNumber.isNotBlank() || cardPhoto.isNotBlank() || cvv2.isNotBlank() || iban.isNotBlank() || expiry.isNotBlank()
-                    if (title.isNotBlank() && (if (isBankCard) hasBankData else secret.isNotBlank())) {
+                    val resolvedBankName = bankName.ifBlank { detectIranBank(cardNumber)?.name.orEmpty() }
+                    val resolvedTitle = title.ifBlank {
+                        resolvedBankName.ifBlank { "کارت بانکی ${cardNumber.takeLast(4).ifBlank { "جدید" }}" }
+                    }
+                    if ((if (isBankCard) hasBankData else title.isNotBlank() && secret.isNotBlank())) {
                         val old = editing
                         val savedUsername = if (isBankCard) cardNumber else username
+                        val savedTitle = if (isBankCard) resolvedTitle else title
                         val updated = if (old == null) VaultEntry(
-                            title, category, savedUsername, secret, note, cardPhoto = cardPhoto,
+                            savedTitle, category, savedUsername, secret, note, cardPhoto = cardPhoto,
                             cardNumber = cardNumber, cardHolder = cardHolder, cvv2 = cvv2,
-                            expiry = expiry, iban = iban, bankName = bankName
+                            expiry = expiry, iban = iban, bankName = resolvedBankName
                         ) else old.copy(
-                            title = title, category = category, username = savedUsername,
+                            title = savedTitle, category = category, username = savedUsername,
                             secret = secret, note = note, updatedAt = System.currentTimeMillis(), cardPhoto = cardPhoto,
                             cardNumber = cardNumber, cardHolder = cardHolder, cvv2 = cvv2,
-                            expiry = expiry, iban = iban, bankName = bankName,
+                            expiry = expiry, iban = iban, bankName = resolvedBankName,
                             history = if (secret != old.secret && secret.isNotBlank()) old.history + old.secret else old.history
                         )
                         try {
@@ -1669,7 +1677,7 @@ private fun VaultCard(content: @Composable ColumnScope.() -> Unit) {
         shadowElevation = 3.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(9.dp), content = content)
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp), content = content)
     }
 }
 @Composable
@@ -1723,20 +1731,26 @@ private fun EntryCard(entry: VaultEntry, reveal: Boolean, toggle: () -> Unit, ed
             if (entry.bankName.isNotBlank()) Text("بانک: ${entry.bankName}", color = Gold, fontWeight = FontWeight.SemiBold)
             val pan = entry.cardNumber.ifBlank { entry.username }
             if (pan.isNotBlank()) Text("شماره کارت: ${if (reveal) pan else "•••• •••• •••• " + pan.takeLast(4)}", color = Muted)
-            if (entry.cardHolder.isNotBlank()) Text("صاحب کارت: ${entry.cardHolder}", color = Muted)
-            if (entry.expiry.isNotBlank()) Text("انقضا: ${entry.expiry}", color = Muted)
-            if (entry.cvv2.isNotBlank()) Text("CVV2: ${if (reveal) entry.cvv2 else "•••"}", color = Muted)
+            if (entry.cardHolder.isNotBlank()) Text("صاحب کارت: ${if (reveal) entry.cardHolder else "••••••••"}", color = Muted)
+            if (entry.expiry.isNotBlank()) Text("انقضا: ${if (reveal) entry.expiry else "••/••••"}", color = Muted)
+            if (entry.cvv2.isNotBlank()) Text("CVV2: ${if (reveal) entry.cvv2 else "••••"}", color = Muted)
             if (entry.iban.isNotBlank()) Text("شبا: ${if (reveal) entry.iban else entry.iban.take(6) + "••••••••••••••••••"}", color = Muted)
-        } else if (entry.username.isNotBlank()) Text("شناسه: ${entry.username}", color = Muted)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (reveal) entry.secret else "••••••••", color = Cream, modifier = Modifier.weight(1f))
-            IconButton(onClick = toggle) { Icon(if (reveal) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, "نمایش یا پنهان کردن رمز", tint = Gold) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("نمایش / مخفی‌سازی اطلاعات حساس", color = Muted, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
+                IconButton(onClick = toggle) { Icon(if (reveal) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, "نمایش یا پنهان کردن تمام اطلاعات کارت", tint = Gold) }
+            }
+        } else {
+            if (entry.username.isNotBlank()) Text("شناسه: ${entry.username}", color = Muted)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (reveal) entry.secret else "••••••••", color = Cream, modifier = Modifier.weight(1f))
+                IconButton(onClick = toggle) { Icon(if (reveal) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, "نمایش یا پنهان کردن رمز", tint = Gold) }
+            }
         }
         if (entry.cardPhoto.isNotBlank()) {
             val photoBytes = remember(entry.cardPhoto) { Base64.decode(entry.cardPhoto, Base64.NO_WRAP) }
             val photoBitmap = remember(entry.cardPhoto) { BitmapFactory.decodeByteArray(photoBytes, 0, photoBytes.size)?.asImageBitmap() }
             if (photoBitmap != null) Image(bitmap = photoBitmap, contentDescription = "عکس کارت بانکی ${entry.title}",
-                modifier = Modifier.fillMaxWidth().height(150.dp), contentScale = ContentScale.Crop)
+                modifier = Modifier.fillMaxWidth().height(84.dp), contentScale = ContentScale.Fit)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.PhotoCamera, null, tint = Gold)
                 Text("عکس کارت بانکی ذخیره شده", color = Gold, style = MaterialTheme.typography.bodySmall)
