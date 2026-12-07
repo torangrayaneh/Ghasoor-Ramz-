@@ -63,6 +63,8 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 import android.net.Uri
 import android.widget.Toast
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.security.SecureRandom
@@ -448,8 +450,23 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
         Utils.bitmapToMat(source, input)
         if (input.empty() || input.cols() < 320 || input.rows() < 240) return null
         Imgproc.cvtColor(input, gray, Imgproc.COLOR_RGBA2GRAY)
-        Imgproc.GaussianBlur(gray, blurred, Size(5.0, 5.0), 0.0)
-        Imgproc.Canny(blurred, edges, 24.0, 88.0)
+
+        // CLAHE improves local contrast on dark/glare-heavy card photos before edges.
+        val clahe = Imgproc.createCLAHE(2.8, Size(8.0, 8.0))
+        val enhanced = Mat()
+        clahe.apply(gray, enhanced)
+        clahe.collectGarbage()
+
+        // Bilateral keeps sharp card borders while reducing print/texture noise that confuses Canny.
+        Imgproc.bilateralFilter(enhanced, blurred, 7, 55.0, 55.0)
+        enhanced.release()
+
+        // Primary edge map + a second softer pair for low-contrast plastic cards.
+        val edgesSoft = Mat()
+        Imgproc.Canny(blurred, edges, 22.0, 80.0)
+        Imgproc.Canny(blurred, edgesSoft, 14.0, 56.0)
+        Core.bitwise_or(edges, edgesSoft, edges)
+        edgesSoft.release()
 
         // Join interrupted borders caused by glare, reflections and printed patterns.
         val closeKernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0))
@@ -460,10 +477,10 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
         masks.add(closed); closeKernel.release(); dilateKernel.release()
 
         // Multiple adaptive thresholds make the detector less dependent on card/background colors.
-        for (block in intArrayOf(21, 31, 51, 71)) {
+        for (block in intArrayOf(15, 21, 31, 45, 61, 81)) {
             val adaptive = Mat()
             Imgproc.adaptiveThreshold(blurred, adaptive, 255.0, Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
-                Imgproc.THRESH_BINARY, block, 5.0)
+                Imgproc.THRESH_BINARY, block, 4.0)
             val k = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(3.0, 3.0))
             Imgproc.morphologyEx(adaptive, adaptive, Imgproc.MORPH_CLOSE, k); k.release()
             masks.add(adaptive)
@@ -475,8 +492,8 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
         val otsuInverse = Mat(); Core.bitwise_not(otsu, otsuInverse); masks.add(otsuInverse)
 
         val imageArea = input.cols().toDouble() * input.rows().toDouble()
-        val minArea = imageArea * 0.0025
-        val maxArea = imageArea * 0.88
+        val minArea = imageArea * 0.0020
+        val maxArea = imageArea * 0.90
 
         fun consider(points: Array<Point>, contourArea: Double, rectArea: Double) {
             if (points.size != 4 || rectArea <= 0.0 || contourArea <= 0.0) return
@@ -514,16 +531,17 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
             }
             val angleQuality = (1.0 - angleError / 4.0).coerceIn(0.0, 1.0)
             val edgeQuality = edgeSupport(q)
-            if (edgeQuality < 0.020) return
-            val ratioQuality = kotlin.math.exp(-7.0 * kotlin.math.abs(kotlin.math.ln(ratio / 1.586)))
+            // Real photos with soft plastic edges or mild motion often score 0.015–0.03.
+            if (edgeQuality < 0.012) return
+            val ratioQuality = kotlin.math.exp(-6.2 * kotlin.math.abs(kotlin.math.ln(ratio / 1.586)))
             val balanceQuality = kotlin.math.sqrt(widthBalance * heightBalance)
             val areaQuality = when {
-                areaFraction < 0.008 -> 0.45 + areaFraction * 20.0
-                areaFraction <= 0.62 -> 0.72 + 0.28 * kotlin.math.sqrt(areaFraction)
-                else -> (1.0 - (areaFraction - 0.62) * 1.2).coerceIn(0.20, 0.72)
+                areaFraction < 0.006 -> 0.40 + areaFraction * 22.0
+                areaFraction <= 0.65 -> 0.70 + 0.30 * kotlin.math.sqrt(areaFraction)
+                else -> (1.0 - (areaFraction - 0.65) * 1.15).coerceIn(0.18, 0.72)
             }
             val score = ratioQuality * kotlin.math.sqrt(rectangularity) * balanceQuality *
-                angleQuality * (0.12 + 0.88 * edgeQuality.coerceIn(0.0, 1.0)) * areaQuality
+                angleQuality * (0.10 + 0.90 * edgeQuality.coerceIn(0.0, 1.0)) * areaQuality
             if (score > bestScore) { bestScore = score; bestCorners = q }
         }
 
@@ -569,12 +587,12 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
 
         val corners = bestCorners ?: return null
         // OCR/card-number verification remains a second gate before saving.
-        if (bestScore < 0.035) return null
+        if (bestScore < 0.028) return null
         var ordered = corners
         val top = (distance(ordered[0], ordered[1]) + distance(ordered[3], ordered[2])) / 2.0
         val side = (distance(ordered[0], ordered[3]) + distance(ordered[1], ordered[2])) / 2.0
         if (top < side) ordered = arrayOf(ordered[3], ordered[0], ordered[1], ordered[2])
-        val outputWidth = 1600
+        val outputWidth = 1800
         val outputHeight = (outputWidth / 1.586).toInt()
         val src = MatOfPoint2f(*ordered)
         val dst = MatOfPoint2f(Point(0.0, 0.0), Point((outputWidth - 1).toDouble(), 0.0),
@@ -1316,7 +1334,7 @@ private fun VaultApp(activity: MainActivity) {
                         }
                     }
                     VaultTab.BANKS -> EntryList("حساب‌ها و کارت‌های بانکی", entries.filter { it.category == "بانک و کارت بانکی" }, revealed, { key -> revealed = if (key in revealed) revealed - key else revealed + key }, { editing = it; showAdd = true }, { entry -> entries = entries - entry; store.save(entries); if (sessionBackupPassword.isNotBlank()) { try { store.writeAutomaticBackup(entries, sessionBackupPassword) } catch (_: Exception) { backupMessage = "ذخیره اطلاعات انجام شد، اما تهیه پشتیبان خودکار ناموفق بود." } } })
-                    VaultTab.APPS -> EntryList("اپلیکیشن‌ها و شبکه‌های اجتماعی", entries.filter { it.category == "اپلیکیشن و شبکه اجتماعی" || it.category == "ایمیل" || it.category == "سایر" }, revealed, { key -> revealed = if (key in revealed) revealed - key else revealed + key }, { editing = it; showAdd = true }, { entry -> entries = entries - entry; store.save(entries); if (sessionBackupPassword.isNotBlank()) { try { store.writeAutomaticBackup(entries, sessionBackupPassword) } catch (_: Exception) { backupMessage = "ذخیره اطلاعات انجام شد، اما تهیه پشتیبان خودکار ناموفق بود." } } })
+                    VaultTab.APPS -> EntryList("برنامه‌ها، ایمیل و سایر", entries.filter { it.category != "بانک و کارت بانکی" }, revealed, { key -> revealed = if (key in revealed) revealed - key else revealed + key }, { editing = it; showAdd = true }, { entry -> entries = entries - entry; store.save(entries); if (sessionBackupPassword.isNotBlank()) { try { store.writeAutomaticBackup(entries, sessionBackupPassword) } catch (_: Exception) { backupMessage = "ذخیره اطلاعات انجام شد، اما تهیه پشتیبان خودکار ناموفق بود." } } })
                     VaultTab.HISTORY -> {
                         Spacer(Modifier.height(16.dp)); SectionTitle("سوابق تغییر رمزها")
                         val historyItems = entries.filter { it.history.isNotEmpty() }.sortedByDescending { it.updatedAt }
@@ -1558,7 +1576,8 @@ private fun VaultApp(activity: MainActivity) {
                 Text("گاوصندوق رمز من", color = Gold, fontWeight = FontWeight.Bold)
                 Text("برنامه‌نویس: kasra yarahmadi")
                 Text("ایمیل: torangrayaneh@gmail.com", color = Cream)
-                Text("نسخه ۱.۱", color = Muted)
+                Text("نسخه ۲.۱ — اسکن دقیق‌تر کارت، جستجو و کپی سریع", color = Muted)
+                Text("همه پردازش‌ها محلی و بدون نیاز به اینترنت انجام می‌شود.", color = Muted, style = MaterialTheme.typography.bodySmall)
             } },
             confirmButton = { TextButton(onClick = { showAbout = false }) { Text("بستن") } })
     }
@@ -1744,7 +1763,14 @@ private fun VaultApp(activity: MainActivity) {
                     Box {
                         OutlinedButton(onClick = { expanded = true }) { Text(category) }
                         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                            listOf("بانک و کارت بانکی", "اپلیکیشن و شبکه اجتماعی", "ایمیل", "سایر").forEach {
+                            listOf(
+                                "بانک و کارت بانکی",
+                                "اپلیکیشن و شبکه اجتماعی",
+                                "ایمیل",
+                                "وب‌سایت و سرویس آنلاین",
+                                "یادداشت امن",
+                                "سایر"
+                            ).forEach {
                                 DropdownMenuItem(text = { Text(it) }, onClick = { category = it; expanded = false })
                             }
                         }
@@ -2052,17 +2078,61 @@ private fun EmptyState(text: String) {
 }
 @Composable
 private fun EntryList(title: String, list: List<VaultEntry>, revealed: Set<String>, toggle: (String) -> Unit, edit: (VaultEntry) -> Unit, delete: (VaultEntry) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(list, query) {
+        val q = query.trim()
+        if (q.isEmpty()) list
+        else list.filter { e ->
+            listOf(e.title, e.category, e.username, e.cardNumber, e.bankName, e.cardHolder, e.iban, e.note)
+                .any { it.contains(q, ignoreCase = true) }
+        }
+    }
     Spacer(Modifier.height(12.dp)); SectionTitle(title)
+    OutlinedTextField(
+        value = query,
+        onValueChange = { query = it },
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        singleLine = true,
+        label = { Text("جستجو در عنوان، بانک، شماره کارت، شبا…") },
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = Gold) },
+        trailingIcon = {
+            if (query.isNotBlank()) IconButton(onClick = { query = "" }) {
+                Icon(Icons.Filled.Clear, contentDescription = "پاک کردن جستجو", tint = Muted)
+            }
+        },
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = Gold, unfocusedBorderColor = Color(0xFF34445B),
+            focusedLabelColor = Gold, cursorColor = Gold
+        )
+    )
     if (list.isEmpty()) EmptyState("هنوز موردی در این بخش ثبت نشده است.")
+    else if (filtered.isEmpty()) EmptyState("نتیجه‌ای برای «$query» پیدا نشد.")
     else LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        items(list) { e -> EntryCard(e, e.title in revealed, { toggle(e.title) }, { edit(e) }, { delete(e) }) }
+        items(filtered, key = { it.title + it.updatedAt }) { e ->
+            EntryCard(e, e.title in revealed, { toggle(e.title) }, { edit(e) }, { delete(e) })
+        }
     }
 }
 @Composable
 private fun EntryCard(entry: VaultEntry, reveal: Boolean, toggle: () -> Unit, edit: () -> Unit, delete: () -> Unit) {
+    val context = LocalContext.current
+    fun copyText(label: String, value: String) {
+        if (value.isBlank()) return
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, value))
+        Toast.makeText(context, "$label کپی شد", Toast.LENGTH_SHORT).show()
+    }
     VaultCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(if (entry.category == "بانک و کارت بانکی") Icons.Filled.AccountBalance else Icons.Filled.Apps, null, tint = Gold)
+            Icon(
+                when (entry.category) {
+                    "بانک و کارت بانکی" -> Icons.Filled.AccountBalance
+                    "ایمیل" -> Icons.Filled.Email
+                    "وب‌سایت و سرویس آنلاین" -> Icons.Filled.Language
+                    "یادداشت امن" -> Icons.Filled.Notes
+                    else -> Icons.Filled.Apps
+                }, null, tint = Gold
+            )
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(entry.title, color = Cream, fontWeight = FontWeight.Bold)
@@ -2073,19 +2143,49 @@ private fun EntryCard(entry: VaultEntry, reveal: Boolean, toggle: () -> Unit, ed
         if (entry.category == "بانک و کارت بانکی") {
             if (entry.bankName.isNotBlank()) Text("بانک: ${entry.bankName}", color = Gold, fontWeight = FontWeight.SemiBold)
             val pan = entry.cardNumber.ifBlank { entry.username }
-            if (pan.isNotBlank()) Text("شماره کارت: ${if (reveal) pan else "•••• •••• •••• " + pan.takeLast(4)}", color = Muted)
+            if (pan.isNotBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "شماره کارت: ${if (reveal) pan else "•••• •••• •••• " + pan.takeLast(4)}",
+                        color = Muted, modifier = Modifier.weight(1f)
+                    )
+                    if (reveal) IconButton(onClick = { copyText("شماره کارت", pan) }) {
+                        Icon(Icons.Filled.ContentCopy, "کپی شماره کارت", tint = Gold)
+                    }
+                }
+            }
             if (entry.cardHolder.isNotBlank()) Text("صاحب کارت: ${if (reveal) entry.cardHolder else "••••••••"}", color = Muted)
             if (entry.expiry.isNotBlank()) Text("انقضا: ${if (reveal) entry.expiry else "••/••••"}", color = Muted)
             if (entry.cvv2.isNotBlank()) Text("CVV2: ${if (reveal) entry.cvv2 else "••••"}", color = Muted)
-            if (entry.iban.isNotBlank()) Text("شبا: ${if (reveal) entry.iban else entry.iban.take(6) + "••••••••••••••••••"}", color = Muted)
+            if (entry.iban.isNotBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "شبا: ${if (reveal) entry.iban else entry.iban.take(6) + "••••••••••••••••••"}",
+                        color = Muted, modifier = Modifier.weight(1f)
+                    )
+                    if (reveal) IconButton(onClick = { copyText("شبا", entry.iban) }) {
+                        Icon(Icons.Filled.ContentCopy, "کپی شبا", tint = Gold)
+                    }
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("نمایش / مخفی‌سازی اطلاعات حساس", color = Muted, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
                 IconButton(onClick = toggle) { Icon(if (reveal) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, "نمایش یا پنهان کردن تمام اطلاعات کارت", tint = Gold) }
             }
         } else {
-            if (entry.username.isNotBlank()) Text("شناسه: ${entry.username}", color = Muted)
+            if (entry.username.isNotBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("شناسه: ${entry.username}", color = Muted, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { copyText("شناسه", entry.username) }) {
+                        Icon(Icons.Filled.ContentCopy, "کپی شناسه", tint = Gold)
+                    }
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (reveal) entry.secret else "••••••••", color = Cream, modifier = Modifier.weight(1f))
+                if (reveal && entry.secret.isNotBlank()) IconButton(onClick = { copyText("رمز", entry.secret) }) {
+                    Icon(Icons.Filled.ContentCopy, "کپی رمز", tint = Gold)
+                }
                 IconButton(onClick = toggle) { Icon(if (reveal) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, "نمایش یا پنهان کردن رمز", tint = Gold) }
             }
         }
