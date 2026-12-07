@@ -62,11 +62,6 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 import android.net.Uri
-import androidx.activity.result.IntentSenderRequest
-import androidx.activity.result.contract.ActivityResultContracts
-import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
-import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
-import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import android.widget.Toast
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -123,54 +118,6 @@ class MainActivity : FragmentActivity() {
     var cameraResultCallback: ((Boolean) -> Unit)? = null
     var cameraPermissionResultCallback: ((Boolean) -> Unit)? = null
     var documentResultCallback: ((Int, Uri?) -> Unit)? = null
-    var documentScanResultCallback: ((ByteArray?) -> Unit)? = null
-    var documentScannerErrorCallback: ((String) -> Unit)? = null
-
-    private val documentScannerLauncher = registerForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        if (result.resultCode == android.app.Activity.RESULT_OK) {
-            try {
-                val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
-                val imageUri = scanResult?.pages?.firstOrNull()?.imageUri
-                val bytes = imageUri?.let { uri ->
-                    contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                }
-                if (bytes != null && bytes.isNotEmpty()) {
-                    documentScanResultCallback?.invoke(bytes)
-                } else {
-                    documentScannerErrorCallback?.invoke("اسکنر تصویری از کارت تحویل نداد؛ دوباره تلاش کنید.")
-                }
-            } catch (e: Exception) {
-                documentScannerErrorCallback?.invoke("خواندن نتیجه اسکن ناموفق بود: ${e.localizedMessage ?: "خطای نامشخص"}")
-            }
-        } else {
-            documentScannerErrorCallback?.invoke("اسکن کارت لغو شد.")
-        }
-    }
-
-    fun startCardDocumentScanner() {
-        // BASE mode is lighter and more stable on devices with limited Play Services support.
-        val options = GmsDocumentScannerOptions.Builder()
-            .setGalleryImportAllowed(false)
-            .setPageLimit(1)
-            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
-            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_BASE)
-            .build()
-
-        GmsDocumentScanning.getClient(options)
-            .getStartScanIntent(this)
-            .addOnSuccessListener { intentSender ->
-                documentScannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
-            }
-            .addOnFailureListener { error ->
-                val msg = error.localizedMessage ?: "سرویس اسکنر گوگل در دسترس نیست"
-                documentScannerErrorCallback?.invoke(
-                    "راه‌اندازی اسکنر ناموفق بود ($msg).\n" +
-                    "لطفاً Google Play Services را به‌روزرسانی کنید؛ دوربین جایگزین به‌صورت خودکار باز می‌شود."
-                )
-            }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -1183,21 +1130,6 @@ private fun VaultApp(activity: MainActivity) {
             file?.delete()
             cameraFile = null
         }
-        activity.documentScanResultCallback = { bytes ->
-            if (bytes != null && bytes.isNotEmpty()) {
-                // ML Kit already returns the perspective-corrected, cropped page.
-                // Do not run the old OpenCV/manual crop over it again: that second
-                // crop was discarding valid automatic scans and reopening manual crop.
-                latestCardPhoto = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                cameraErrorMessage = "کارت به‌صورت خودکار برش خورد؛ اطلاعات در حال استخراج است."
-            } else {
-                cameraErrorMessage = "اسکن کارت کامل نشد؛ دوباره تلاش کنید."
-            }
-        }
-        activity.documentScannerErrorCallback = { message ->
-            cameraErrorMessage = message
-            launchLegacyCamera()
-        }
         activity.documentResultCallback = { requestCode: Int, uri: Uri? ->
             try {
                 if (uri != null && requestCode == 1301) {
@@ -1252,8 +1184,6 @@ private fun VaultApp(activity: MainActivity) {
         onDispose {
             activity.cameraResultCallback = null
             activity.documentResultCallback = null
-            activity.documentScanResultCallback = null
-            activity.documentScannerErrorCallback = null
         }
     }
     val authenticateBackup: (String, () -> Unit) -> Unit = { promptTitle, onAuthenticated ->
@@ -1284,11 +1214,11 @@ private fun VaultApp(activity: MainActivity) {
                 .build())
         }
     }
-    // Prefer the perspective-correcting document scanner; fall back to the offline
-    // OpenCV camera/crop flow whenever Google Play services cannot complete the scan.
+    // Fully local capture: phone camera + OpenCV perspective correction/manual crop.
+    // No Google Document Scanner dependency or Google Play Services scanner is used.
     val launchCamera: () -> Unit = {
-        cameraErrorMessage = "اسکنر هوشمند در حال اجراست؛ در صورت خطای سرویس، دوربین جایگزین باز می‌شود."
-        activity.startCardDocumentScanner()
+        cameraErrorMessage = "اسکن آفلاین کارت فعال شد؛ تصویر روی گوشی پردازش می‌شود."
+        launchLegacyCamera()
     }
     if (!unlocked) {
         Box(Modifier.fillMaxSize().background(Navy).padding(24.dp), contentAlignment = Alignment.Center) {
