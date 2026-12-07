@@ -425,12 +425,12 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
         var supported = 0; var samples = 0
         for (i in 0..3) {
             val a = points[i]; val b = points[(i + 1) % 4]
-            for (step in 1..48) {
+            for (step in 1..64) {
                 val t = step / 49.0
                 val x = (a.x + (b.x - a.x) * t).toInt()
                 val y = (a.y + (b.y - a.y) * t).toInt()
                 var found = false
-                for (dy in -3..3) for (dx in -3..3) {
+                for (dy in -2..2) for (dx in -2..2) {
                     val px = x + dx; val py = y + dy
                     if (px in 0 until edges.cols() && py in 0 until edges.rows()) {
                         val v = edges.get(py, px)?.firstOrNull()?.toInt()?.and(0xff) ?: 0
@@ -490,14 +490,14 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
             val shortSide = minOf(width, height); val longSide = maxOf(width, height)
             if (shortSide < 48.0) return
             val ratio = longSide / shortSide
-            if (ratio !in 1.24..2.05) return
+            if (ratio !in 1.30..1.92) return
             val areaFraction = contourArea / imageArea
             if (areaFraction !in 0.0025..0.90) return
             val rectangularity = (contourArea / rectArea).coerceIn(0.0, 1.0)
-            if (rectangularity < 0.30) return
+            if (rectangularity < 0.38) return
             val widthBalance = minOf(w1, w2) / maxOf(w1, w2).coerceAtLeast(1.0)
             val heightBalance = minOf(h1, h2) / maxOf(h1, h2).coerceAtLeast(1.0)
-            if (widthBalance < 0.18 || heightBalance < 0.18) return
+            if (widthBalance < 0.28 || heightBalance < 0.28) return
             if (q.minOf { it.x } <= 1.0 || q.minOf { it.y } <= 1.0 ||
                 q.maxOf { it.x } >= input.cols() - 1.0 || q.maxOf { it.y } >= input.rows() - 1.0) return
 
@@ -509,13 +509,13 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
                 val denom = kotlin.math.hypot(ax, ay) * kotlin.math.hypot(bx, by)
                 if (denom <= 0.0) return
                 val angle = Math.toDegrees(kotlin.math.acos(((ax * bx + ay * by) / denom).coerceIn(-1.0, 1.0)))
-                if (angle !in 28.0..152.0) return
+                if (angle !in 32.0..148.0) return
                 angleError += kotlin.math.abs(90.0 - angle) / 90.0
             }
             val angleQuality = (1.0 - angleError / 4.0).coerceIn(0.0, 1.0)
             val edgeQuality = edgeSupport(q)
-            if (edgeQuality < 0.012) return
-            val ratioQuality = kotlin.math.exp(-5.5 * kotlin.math.abs(kotlin.math.ln(ratio / 1.586)))
+            if (edgeQuality < 0.020) return
+            val ratioQuality = kotlin.math.exp(-7.0 * kotlin.math.abs(kotlin.math.ln(ratio / 1.586)))
             val balanceQuality = kotlin.math.sqrt(widthBalance * heightBalance)
             val areaQuality = when {
                 areaFraction < 0.008 -> 0.45 + areaFraction * 20.0
@@ -523,7 +523,7 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
                 else -> (1.0 - (areaFraction - 0.62) * 1.2).coerceIn(0.20, 0.72)
             }
             val score = ratioQuality * kotlin.math.sqrt(rectangularity) * balanceQuality *
-                angleQuality * (0.25 + 0.75 * edgeQuality.coerceIn(0.0, 1.0)) * areaQuality
+                angleQuality * (0.12 + 0.88 * edgeQuality.coerceIn(0.0, 1.0)) * areaQuality
             if (score > bestScore) { bestScore = score; bestCorners = q }
         }
 
@@ -569,7 +569,7 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
 
         val corners = bestCorners ?: return null
         // OCR/card-number verification remains a second gate before saving.
-        if (bestScore < 0.018) return null
+        if (bestScore < 0.035) return null
         var ordered = corners
         val top = (distance(ordered[0], ordered[1]) + distance(ordered[3], ordered[2])) / 2.0
         val side = (distance(ordered[0], ordered[3]) + distance(ordered[1], ordered[2])) / 2.0
