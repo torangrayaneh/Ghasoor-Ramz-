@@ -698,42 +698,72 @@ private fun normalizeOcrDigits(raw: String): String {
 
 /** Produces independent local OCR views; all processing stays on-device. */
 private fun createCardOcrVariants(source: Bitmap): List<Bitmap> {
+    // Keep a useful color original, then build independent contrast-enhanced and
+    // locally-thresholded views. A single global threshold destroys embossed digits
+    // on many glossy cards, so it is deliberately not used as the primary OCR image.
     val variants = ArrayList<Bitmap>()
+    val scale = minOf(1.6f, 2000f / maxOf(source.width, source.height))
+    val width = (source.width * scale).toInt().coerceAtLeast(1)
+    val height = (source.height * scale).toInt().coerceAtLeast(1)
+    val enlarged = if (width != source.width || height != source.height)
+        Bitmap.createScaledBitmap(source, width, height, true) else source
     variants.add(source)
-    val scale = if (source.width < 1200) 2f else 1f
-    val width = (source.width * scale).toInt().coerceAtMost(1800)
-    val height = (source.height * scale).toInt().coerceAtMost(1200)
-    val enlarged = Bitmap.createScaledBitmap(source, width, height, true)
     if (enlarged !== source) variants.add(enlarged)
 
-    val pixels = IntArray(width * height)
-    enlarged.getPixels(pixels, 0, width, 0, 0, width, height)
-    val gray = IntArray(pixels.size)
-    val binary = IntArray(pixels.size)
-    for (i in pixels.indices) {
-        val c = pixels[i]
-        val luminance = ((android.graphics.Color.red(c) * 299 +
-            android.graphics.Color.green(c) * 587 +
-            android.graphics.Color.blue(c) * 114) / 1000)
-        val contrast = (((luminance - 128) * 1.55f) + 128f).toInt().coerceIn(0, 255)
-        gray[i] = android.graphics.Color.rgb(contrast, contrast, contrast)
-        val threshold = if (contrast > 158) 255 else 0
-        binary[i] = android.graphics.Color.rgb(threshold, threshold, threshold)
+    var contrastBitmap: Bitmap? = null
+    var adaptiveBitmap: Bitmap? = null
+    if (OpenCVLoader.initLocal()) {
+        val rgba = Mat()
+        val gray = Mat()
+        val claheMat = Mat()
+        val adaptiveMat = Mat()
+        val blurred = Mat()
+        val sharpened = Mat()
+        try {
+            Utils.bitmapToMat(enlarged, rgba)
+            Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
+            val clahe = Imgproc.createCLAHE(2.4, Size(8.0, 8.0))
+            clahe.apply(gray, claheMat)
+            Imgproc.adaptiveThreshold(
+                claheMat, adaptiveMat, 255.0, Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
+                Imgproc.THRESH_BINARY, 31, 8.0
+            )
+            // Mild unsharp mask restores edges softened by camera compression.
+            Imgproc.GaussianBlur(claheMat, blurred, Size(0.0, 0.0), 1.2)
+            Core.addWeighted(claheMat, 1.35, blurred, -0.35, 0.0, sharpened)
+            contrastBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+                Utils.matToBitmap(sharpened, it)
+            }
+            adaptiveBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+                Utils.matToBitmap(adaptiveMat, it)
+            }
+            clahe.collectGarbage()
+        } catch (_: Exception) {
+            // The color original remains available if a device's OpenCV build
+            // cannot create an enhancement variant.
+        } finally {
+            rgba.release()
+            gray.release()
+            claheMat.release()
+            adaptiveMat.release()
+            blurred.release()
+            sharpened.release()
+        }
     }
-    val grayBitmap = Bitmap.createBitmap(gray, width, height, Bitmap.Config.ARGB_8888)
-    val binaryBitmap = Bitmap.createBitmap(binary, width, height, Bitmap.Config.ARGB_8888)
-    variants.add(grayBitmap)
-    variants.add(binaryBitmap)
 
-    // Bank cards are frequently photographed sideways. Run OCR on upright
-    // and quarter-turn variants instead of assuming the camera saved portrait orientation.
-    for (base in listOf(enlarged, grayBitmap, binaryBitmap)) {
+    contrastBitmap?.let(variants::add)
+    adaptiveBitmap?.let(variants::add)
+
+    // OCR independently in all four orientations. The recognizer result is scored
+    // per image later; text from different rotations is never concatenated.
+    val rotationBases = listOfNotNull(enlarged, contrastBitmap, adaptiveBitmap).distinct()
+    for (base in rotationBases) {
         for (degrees in listOf(90f, 180f, 270f)) {
             val matrix = android.graphics.Matrix().apply { postRotate(degrees) }
             variants.add(Bitmap.createBitmap(base, 0, 0, base.width, base.height, matrix, true))
         }
     }
-    return variants.distinctBy { System.identityHashCode(it) }
+    return variants
 }
 
 private fun normalizeIranianIban(raw: String): String {
@@ -894,14 +924,14 @@ private fun VaultApp(activity: MainActivity) {
             if (success && file != null && file.exists() && file.length() > 0L) {
                 val original = decodeUprightBitmap(file)
                 if (original != null) {
-                    val ratio = minOf(1f, 1800f / maxOf(original.width, original.height))
+                    val ratio = minOf(1f, 2400f / maxOf(original.width, original.height))
                     val resized = if (ratio < 1f) Bitmap.createScaledBitmap(original, (original.width * ratio).toInt(), (original.height * ratio).toInt(), true) else original
                     // Automatic detection is only a convenience. If it fails, open
                     // the offline manual four-corner crop instead of blocking the user.
                     val cropped = try { cropBankCardDocument(resized) } catch (_: Exception) { null }
                     if (cropped != null) {
                         val output = ByteArrayOutputStream()
-                        cropped.compress(Bitmap.CompressFormat.JPEG, 92, output)
+                        cropped.compress(Bitmap.CompressFormat.JPEG, 96, output)
                         latestCardPhoto = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
                         cameraErrorMessage = "کارت برش داده شد."
                         cropped.recycle()
@@ -922,8 +952,32 @@ private fun VaultApp(activity: MainActivity) {
         }
         activity.documentScanResultCallback = { bytes ->
             if (bytes != null && bytes.isNotEmpty()) {
-                latestCardPhoto = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                cameraErrorMessage = ""
+                // Document Scanner output must pass through the same card-specific
+                // perspective correction as camera captures. Never store its raw page
+                // image as if it were a verified bank-card crop.
+                val scanned = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                if (scanned == null) {
+                    cameraErrorMessage = "خواندن تصویر اسکن‌شده ممکن نشد؛ دوباره اسکن کنید."
+                } else {
+                    val scale = minOf(1f, 2400f / maxOf(scanned.width, scanned.height))
+                    val normalized = if (scale < 1f) Bitmap.createScaledBitmap(
+                        scanned, (scanned.width * scale).toInt().coerceAtLeast(1),
+                        (scanned.height * scale).toInt().coerceAtLeast(1), true
+                    ) else scanned
+                    val cropped = try { cropBankCardDocument(normalized) } catch (_: Exception) { null }
+                    if (cropped != null) {
+                        val output = ByteArrayOutputStream()
+                        cropped.compress(Bitmap.CompressFormat.JPEG, 96, output)
+                        latestCardPhoto = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+                        cameraErrorMessage = "تصویر کارت اصلاح زاویه و برش شد."
+                        cropped.recycle()
+                    } else {
+                        pendingManualCrop = normalized.copy(Bitmap.Config.ARGB_8888, false)
+                        cameraErrorMessage = "مرز کارت خودکار تشخیص داده نشد؛ چهار گوشه کارت را مشخص کنید."
+                    }
+                    if (normalized !== scanned) normalized.recycle()
+                    scanned.recycle()
+                }
             } else cameraErrorMessage = "اسکن کارت کامل نشد؛ دوباره تلاش کنید."
         }
         activity.documentResultCallback = { requestCode: Int, uri: Uri? ->
