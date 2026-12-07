@@ -806,8 +806,22 @@ private fun parseCardOcrText(rawText: String): CardOcrFields {
         .find(text)?.groupValues?.getOrNull(1)?.trim().orEmpty()
     val labelLineIndex = lines.indexOfFirst { holderLabel.containsMatchIn(it) }
     val nextLineHolder = if (labelLineIndex >= 0) lines.getOrNull(labelLineIndex + 1).orEmpty() else ""
-    val holderCandidates = listOf(inlineHolder, nextLineHolder)
-    val rejectedHolderWords = setOf("CARD", "HOLDER", "NAME", "DEBIT", "CREDIT", "BANK", "VALID", "THRU", "VISA", "MASTER", "ACCOUNT")
+    val rejectedHolderWords = setOf(
+        "CARD", "HOLDER", "NAME", "DEBIT", "CREDIT", "BANK", "VALID", "THRU",
+        "VISA", "MASTER", "ACCOUNT", "PAYMENT", "SERVICE", "INTERNATIONAL"
+    )
+    // Many Iranian cards print the holder name without an explicit NAME label.
+    // Accept a clean, multi-word Latin-only line as a conservative fallback;
+    // never treat a single bank/brand word as a person's name.
+    val unlabelledNameLines = lines.filter { line ->
+        val cleaned = line.uppercase(Locale.ROOT).replace(Regex("[^A-Z .'-]"), " ").trim()
+        val words = cleaned.split(Regex("\\s+")).filter { it.isNotBlank() }
+        cleaned.matches(Regex("[A-Z][A-Z .'-]{3,40}")) &&
+            words.size in 2..4 &&
+            words.none { it in rejectedHolderWords } &&
+            words.all { word -> word.length >= 2 && word.any(Char::isLetter) }
+    }
+    val holderCandidates = listOf(inlineHolder, nextLineHolder) + unlabelledNameLines
     val holder = holderCandidates.firstNotNullOfOrNull { candidate ->
         val cleaned = candidate.uppercase(Locale.ROOT).replace(Regex("[^A-Z .'-]"), " ").trim()
         val words = cleaned.split(Regex("\\s+")).filter { it.isNotBlank() }
@@ -1513,8 +1527,8 @@ private fun VaultApp(activity: MainActivity) {
             },
             text = {
                 Column(
-                    modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedTextField(title, { title = it }, label = { Text("عنوان؛ مثلاً بانک ملت") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     var expanded by remember { mutableStateOf(false) }
