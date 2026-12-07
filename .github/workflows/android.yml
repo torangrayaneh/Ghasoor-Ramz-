@@ -14,6 +14,21 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Bundle verified Persian OCR model and Iranian bank logos
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/assets/tessdata app/src/main/res/drawable-nodpi
+          curl -L --fail --silent --show-error \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/fas.traineddata \
+            -o app/src/main/assets/tessdata/fas.traineddata
+          test "$(git hash-object app/src/main/assets/tessdata/fas.traineddata)" = "1a17ee02076107e73abd15d2038389150c8f824f"
+          for bank in eghtesad-novin melli sepah mellat keshavarzi maskan post pasargad parsian refah saderat shahr gardeshgari ayandeh iran-zamin mehr-iran sarmayeh tejarat karafarin sina saman dey khavarmianeh tosee-saderat tosee-taavon sanat-madan; do
+            drawable="bank_${bank//-/_}"
+            curl -L --fail --silent --show-error \
+              "https://raw.githubusercontent.com/mehrnet/IranianBanks/main/logos/png/64x64/${bank}.png" \
+              -o "app/src/main/res/drawable-nodpi/${drawable}.png"
+          done
 
       - name: Require the permanent signing key
         env:
