@@ -74,6 +74,7 @@ import org.opencv.android.OpenCVLoader
 import org.opencv.core.Core
 import org.opencv.core.Mat
 import org.opencv.core.MatOfPoint
+import org.opencv.core.MatOfInt
 import org.opencv.core.MatOfPoint2f
 import org.opencv.core.Point
 import org.opencv.core.Size
@@ -413,36 +414,27 @@ private fun buildExcelReport(entries: List<VaultEntry>): ByteArray {
  * No Google Play Services or network access is used.
  */
 private fun cropBankCardDocument(source: Bitmap): Bitmap? {
-    // Offline multi-pass card detector. Ambiguous detections are rejected and
-    // sent to the manual four-corner tool; a background is never auto-saved.
     if (!OpenCVLoader.initLocal()) return null
-
-    val input = Mat()
-    val gray = Mat()
-    val blurred = Mat()
-    val edges = Mat()
+    val input = Mat(); val gray = Mat(); val blurred = Mat(); val edges = Mat()
     val masks = ArrayList<Mat>()
     var perspective: Mat? = null
     var bestCorners: Array<Point>? = null
     var bestScore = 0.0
 
     fun edgeSupport(points: Array<Point>): Double {
-        var supported = 0
-        var samples = 0
+        var supported = 0; var samples = 0
         for (i in 0..3) {
-            val a = points[i]
-            val b = points[(i + 1) % 4]
-            for (step in 1..36) {
-                val t = step / 37.0
+            val a = points[i]; val b = points[(i + 1) % 4]
+            for (step in 1..48) {
+                val t = step / 49.0
                 val x = (a.x + (b.x - a.x) * t).toInt()
                 val y = (a.y + (b.y - a.y) * t).toInt()
                 var found = false
-                for (dy in -2..2) for (dx in -2..2) {
-                    val px = x + dx
-                    val py = y + dy
+                for (dy in -3..3) for (dx in -3..3) {
+                    val px = x + dx; val py = y + dy
                     if (px in 0 until edges.cols() && py in 0 until edges.rows()) {
-                        val value = edges.get(py, px)?.firstOrNull()?.toInt()?.and(0xff) ?: 0
-                        if (value > 0) found = true
+                        val v = edges.get(py, px)?.firstOrNull()?.toInt()?.and(0xff) ?: 0
+                        if (v > 0) found = true
                     }
                 }
                 if (found) supported++
@@ -457,191 +449,149 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
         if (input.empty() || input.cols() < 320 || input.rows() < 240) return null
         Imgproc.cvtColor(input, gray, Imgproc.COLOR_RGBA2GRAY)
         Imgproc.GaussianBlur(gray, blurred, Size(5.0, 5.0), 0.0)
+        Imgproc.Canny(blurred, edges, 24.0, 88.0)
 
-        // Keep edge evidence separate from segmentation masks. A candidate must
-        // have actual image-edge support along its sides, not just a rug pattern.
-        Imgproc.Canny(blurred, edges, 28.0, 92.0)
-        val edgeKernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(3.0, 3.0))
-        val closedEdges = edges.clone()
-        Imgproc.morphologyEx(closedEdges, closedEdges, Imgproc.MORPH_CLOSE, edgeKernel)
-        masks.add(closedEdges)
-        edgeKernel.release()
+        // Join interrupted borders caused by glare, reflections and printed patterns.
+        val closeKernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0))
+        val closed = edges.clone()
+        Imgproc.morphologyEx(closed, closed, Imgproc.MORPH_CLOSE, closeKernel)
+        val dilateKernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(3.0, 3.0))
+        Imgproc.dilate(closed, closed, dilateKernel)
+        masks.add(closed); closeKernel.release(); dilateKernel.release()
 
-        for (block in intArrayOf(25, 41)) {
+        // Multiple adaptive thresholds make the detector less dependent on card/background colors.
+        for (block in intArrayOf(21, 31, 51, 71)) {
             val adaptive = Mat()
-            Imgproc.adaptiveThreshold(
-                blurred, adaptive, 255.0, Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
-                Imgproc.THRESH_BINARY, block, 7.0
-            )
+            Imgproc.adaptiveThreshold(blurred, adaptive, 255.0, Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
+                Imgproc.THRESH_BINARY, block, 5.0)
+            val k = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(3.0, 3.0))
+            Imgproc.morphologyEx(adaptive, adaptive, Imgproc.MORPH_CLOSE, k); k.release()
             masks.add(adaptive)
-            val inverse = Mat()
-            Core.bitwise_not(adaptive, inverse)
-            masks.add(inverse)
+            val inverse = Mat(); Core.bitwise_not(adaptive, inverse); masks.add(inverse)
         }
         val otsu = Mat()
         Imgproc.threshold(blurred, otsu, 0.0, 255.0, Imgproc.THRESH_BINARY or Imgproc.THRESH_OTSU)
         masks.add(otsu)
-        val otsuInverse = Mat()
-        Core.bitwise_not(otsu, otsuInverse)
-        masks.add(otsuInverse)
+        val otsuInverse = Mat(); Core.bitwise_not(otsu, otsuInverse); masks.add(otsuInverse)
 
         val imageArea = input.cols().toDouble() * input.rows().toDouble()
-        val minArea = imageArea * 0.004
-        val maxArea = imageArea * 0.78
+        val minArea = imageArea * 0.0025
+        val maxArea = imageArea * 0.88
 
         fun consider(points: Array<Point>, contourArea: Double, rectArea: Double) {
-            if (points.size != 4 || rectArea <= 0.0) return
+            if (points.size != 4 || rectArea <= 0.0 || contourArea <= 0.0) return
             val polygon = MatOfPoint(*points)
-            val convex = Imgproc.isContourConvex(polygon)
-            polygon.release()
+            val convex = Imgproc.isContourConvex(polygon); polygon.release()
             if (!convex) return
-
-            val ordered = orderDocumentCorners(points)
-            val w1 = distance(ordered[0], ordered[1])
-            val w2 = distance(ordered[3], ordered[2])
-            val h1 = distance(ordered[0], ordered[3])
-            val h2 = distance(ordered[1], ordered[2])
-            val width = (w1 + w2) / 2.0
-            val height = (h1 + h2) / 2.0
-            val shortSide = minOf(width, height)
-            val longSide = maxOf(width, height)
-            if (shortSide < 42.0) return
-
-            // A bank card is ID-1. A little tolerance is retained for perspective,
-            // but document-like and carpet-like quadrilaterals are strongly penalized.
+            val q = orderDocumentCorners(points)
+            val w1 = distance(q[0], q[1]); val w2 = distance(q[3], q[2])
+            val h1 = distance(q[0], q[3]); val h2 = distance(q[1], q[2])
+            val width = (w1 + w2) / 2.0; val height = (h1 + h2) / 2.0
+            val shortSide = minOf(width, height); val longSide = maxOf(width, height)
+            if (shortSide < 48.0) return
             val ratio = longSide / shortSide
-            if (ratio !in 1.28..1.96) return
-
+            if (ratio !in 1.24..2.05) return
             val areaFraction = contourArea / imageArea
-            if (areaFraction !in 0.004..0.90) return
+            if (areaFraction !in 0.0025..0.90) return
             val rectangularity = (contourArea / rectArea).coerceIn(0.0, 1.0)
-            if (rectangularity < 0.42) return
-
+            if (rectangularity < 0.30) return
             val widthBalance = minOf(w1, w2) / maxOf(w1, w2).coerceAtLeast(1.0)
             val heightBalance = minOf(h1, h2) / maxOf(h1, h2).coerceAtLeast(1.0)
-            if (widthBalance < 0.25 || heightBalance < 0.25) return
+            if (widthBalance < 0.18 || heightBalance < 0.18) return
+            if (q.minOf { it.x } <= 1.0 || q.minOf { it.y } <= 1.0 ||
+                q.maxOf { it.x } >= input.cols() - 1.0 || q.maxOf { it.y } >= input.rows() - 1.0) return
 
-            // Reject candidates touching the photo boundary; these are commonly
-            // the camera frame or a large background region.
-            val minX = points.minOf { it.x }
-            val maxX = points.maxOf { it.x }
-            val minY = points.minOf { it.y }
-            val maxY = points.maxOf { it.y }
-            val borderX = input.cols() * 0.002
-            val borderY = input.rows() * 0.002
-            if (minX <= borderX || minY <= borderY ||
-                maxX >= input.cols() - borderX || maxY >= input.rows() - borderY) return
-
-            // All four corners should be reasonably close to right angles.
             var angleError = 0.0
             for (i in 0..3) {
-                val p = ordered[i]
-                val prev = ordered[(i + 3) % 4]
-                val next = ordered[(i + 1) % 4]
-                val ax = prev.x - p.x
-                val ay = prev.y - p.y
-                val bx = next.x - p.x
-                val by = next.y - p.y
+                val p = q[i]; val prev = q[(i + 3) % 4]; val next = q[(i + 1) % 4]
+                val ax = prev.x - p.x; val ay = prev.y - p.y
+                val bx = next.x - p.x; val by = next.y - p.y
                 val denom = kotlin.math.hypot(ax, ay) * kotlin.math.hypot(bx, by)
                 if (denom <= 0.0) return
-                val cosine = ((ax * bx + ay * by) / denom).coerceIn(-1.0, 1.0)
-                val angle = Math.toDegrees(kotlin.math.acos(cosine))
-                if (angle !in 40.0..140.0) return
+                val angle = Math.toDegrees(kotlin.math.acos(((ax * bx + ay * by) / denom).coerceIn(-1.0, 1.0)))
+                if (angle !in 28.0..152.0) return
                 angleError += kotlin.math.abs(90.0 - angle) / 90.0
             }
             val angleQuality = (1.0 - angleError / 4.0).coerceIn(0.0, 1.0)
-            val edgeQuality = edgeSupport(ordered)
-            // Edge evidence is a key discriminator on patterned fabric: candidates
-            // without a visible continuous card boundary cannot win automatically.
-            if (edgeQuality < 0.018) return
-
-            val ratioQuality = kotlin.math.exp(-8.0 * kotlin.math.abs(kotlin.math.ln(ratio / 1.586)))
+            val edgeQuality = edgeSupport(q)
+            if (edgeQuality < 0.012) return
+            val ratioQuality = kotlin.math.exp(-5.5 * kotlin.math.abs(kotlin.math.ln(ratio / 1.586)))
             val balanceQuality = kotlin.math.sqrt(widthBalance * heightBalance)
-            val areaQuality = Math.pow(areaFraction.coerceIn(0.0, 1.0), 0.22)
-            val score = ratioQuality *
-                kotlin.math.sqrt(rectangularity) *
-                balanceQuality *
-                angleQuality *
-                (0.35 + 0.65 * edgeQuality) *
-                areaQuality
-
-            if (score > bestScore) {
-                bestScore = score
-                bestCorners = ordered
+            val areaQuality = when {
+                areaFraction < 0.008 -> 0.45 + areaFraction * 20.0
+                areaFraction <= 0.62 -> 0.72 + 0.28 * kotlin.math.sqrt(areaFraction)
+                else -> (1.0 - (areaFraction - 0.62) * 1.2).coerceIn(0.20, 0.72)
             }
+            val score = ratioQuality * kotlin.math.sqrt(rectangularity) * balanceQuality *
+                angleQuality * (0.25 + 0.75 * edgeQuality.coerceIn(0.0, 1.0)) * areaQuality
+            if (score > bestScore) { bestScore = score; bestCorners = q }
         }
 
         for (mask in masks) {
-            val working = mask.clone()
-            val hierarchy = Mat()
+            val working = mask.clone(); val hierarchy = Mat()
             val contours = ArrayList<MatOfPoint>()
             Imgproc.findContours(working, contours, hierarchy, Imgproc.RETR_LIST, Imgproc.CHAIN_APPROX_SIMPLE)
-            working.release()
-            hierarchy.release()
-
+            working.release(); hierarchy.release()
             for (contour in contours) {
                 val area = Imgproc.contourArea(contour)
                 if (area in minArea..maxArea) {
                     val curve = MatOfPoint2f(*contour.toArray())
-                    val perimeter = Imgproc.arcLength(curve, true)
-                    for (epsilon in doubleArrayOf(0.012, 0.020, 0.030, 0.042)) {
-                        val approx = MatOfPoint2f()
-                        Imgproc.approxPolyDP(curve, approx, epsilon * perimeter, true)
-                        if (approx.total() == 4L) {
-                            val rect = Imgproc.minAreaRect(curve)
-                            consider(approx.toArray(), area, rect.size.width * rect.size.height)
+                    val hullIndices = MatOfInt()
+                    Imgproc.convexHull(contour, hullIndices)
+                    val contourPoints = contour.toArray()
+                    val hullPoints = hullIndices.toArray().map { contourPoints[it] }.toTypedArray()
+                    hullIndices.release()
+                    val candidates = ArrayList<MatOfPoint2f>()
+                    candidates.add(curve)
+                    if (hullPoints.size >= 4) candidates.add(MatOfPoint2f(*hullPoints))
+                    for (candidate in candidates) {
+                        val perimeter = Imgproc.arcLength(candidate, true)
+                        for (epsilon in doubleArrayOf(0.008, 0.012, 0.018, 0.026, 0.038, 0.052)) {
+                            val approx = MatOfPoint2f()
+                            Imgproc.approxPolyDP(candidate, approx, epsilon * perimeter, true)
+                            if (approx.total() == 4L) {
+                                val pts = approx.toArray()
+                                val rect = Imgproc.minAreaRect(MatOfPoint2f(*pts))
+                                consider(pts, area, rect.size.width * rect.size.height)
+                            }
+                            approx.release()
                         }
-                        approx.release()
+                        val rotated = Imgproc.minAreaRect(candidate)
+                        val box = Array(4) { Point() }; rotated.points(box)
+                        consider(box, area, rotated.size.width * rotated.size.height)
                     }
-                    val rotated = Imgproc.minAreaRect(curve)
-                    val boxPoints = Array(4) { Point() }
-                    rotated.points(boxPoints)
-                    consider(boxPoints, area, rotated.size.width * rotated.size.height)
+                    if (candidates.size > 1) candidates[1].release()
                     curve.release()
                 }
                 contour.release()
             }
         }
 
-        // Low-confidence quadrilaterals are not auto-cropped. The caller opens
-        // ManualCardCropDialog instead of saving a likely background rectangle.
         val corners = bestCorners ?: return null
-        if (bestScore < 0.006) return null
+        // OCR/card-number verification remains a second gate before saving.
+        if (bestScore < 0.018) return null
         var ordered = corners
         val top = (distance(ordered[0], ordered[1]) + distance(ordered[3], ordered[2])) / 2.0
         val side = (distance(ordered[0], ordered[3]) + distance(ordered[1], ordered[2])) / 2.0
         if (top < side) ordered = arrayOf(ordered[3], ordered[0], ordered[1], ordered[2])
-
-        val cardWidth = (distance(ordered[0], ordered[1]) + distance(ordered[3], ordered[2])) / 2.0
-        if (cardWidth < 100.0) return null
-        val outputWidth = cardWidth.toInt().coerceIn(900, 2200)
+        val outputWidth = 1600
         val outputHeight = (outputWidth / 1.586).toInt()
         val src = MatOfPoint2f(*ordered)
-        val dst = MatOfPoint2f(
-            Point(0.0, 0.0), Point((outputWidth - 1).toDouble(), 0.0),
+        val dst = MatOfPoint2f(Point(0.0, 0.0), Point((outputWidth - 1).toDouble(), 0.0),
             Point((outputWidth - 1).toDouble(), (outputHeight - 1).toDouble()),
-            Point(0.0, (outputHeight - 1).toDouble())
-        )
+            Point(0.0, (outputHeight - 1).toDouble()))
         perspective = Imgproc.getPerspectiveTransform(src, dst)
         val warped = Mat()
-        Imgproc.warpPerspective(
-            input, warped, perspective, Size(outputWidth.toDouble(), outputHeight.toDouble()),
-            Imgproc.INTER_CUBIC, Core.BORDER_REPLICATE
-        )
+        Imgproc.warpPerspective(input, warped, perspective, Size(outputWidth.toDouble(), outputHeight.toDouble()),
+            Imgproc.INTER_CUBIC, Core.BORDER_REPLICATE)
         val result = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
         Utils.matToBitmap(warped, result)
-        src.release()
-        dst.release()
-        warped.release()
+        src.release(); dst.release(); warped.release()
         return result
     } catch (_: Exception) {
         return null
     } finally {
-        perspective?.release()
-        input.release()
-        gray.release()
-        blurred.release()
-        edges.release()
+        perspective?.release(); input.release(); gray.release(); blurred.release(); edges.release()
         masks.forEach { it.release() }
     }
 }
