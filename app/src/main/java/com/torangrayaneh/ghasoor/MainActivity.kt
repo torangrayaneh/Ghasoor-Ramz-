@@ -62,6 +62,11 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 import android.net.Uri
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import android.widget.Toast
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -119,6 +124,49 @@ class MainActivity : FragmentActivity() {
     var cameraPermissionResultCallback: ((Boolean) -> Unit)? = null
     var documentResultCallback: ((Int, Uri?) -> Unit)? = null
     var documentScanResultCallback: ((ByteArray?) -> Unit)? = null
+    var documentScannerErrorCallback: ((String) -> Unit)? = null
+
+    private val documentScannerLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            try {
+                val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
+                val imageUri = scanResult?.pages?.firstOrNull()?.imageUri
+                val bytes = imageUri?.let { uri ->
+                    contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                }
+                if (!bytes.isNullOrEmpty()) {
+                    documentScanResultCallback?.invoke(bytes)
+                } else {
+                    documentScannerErrorCallback?.invoke("اسکنر تصویری از کارت تحویل نداد؛ دوباره تلاش کنید.")
+                }
+            } catch (e: Exception) {
+                documentScannerErrorCallback?.invoke("خواندن نتیجه اسکن ناموفق بود: ${e.localizedMessage ?: "خطای نامشخص"}")
+            }
+        } else {
+            documentScannerErrorCallback?.invoke("اسکن کارت لغو شد.")
+        }
+    }
+
+    fun startCardDocumentScanner() {
+        val options = GmsDocumentScannerOptions.Builder()
+            .setGalleryImportAllowed(false)
+            .setPageLimit(1)
+            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
+            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+            .build()
+
+        GmsDocumentScanning.getClient(options).getStartScanIntent(this)
+            .addOnSuccessListener { intentSender ->
+                documentScannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+            }
+            .addOnFailureListener { error ->
+                documentScannerErrorCallback?.invoke(
+                    "راه‌اندازی اسکنر گوگل ناموفق بود: ${error.localizedMessage ?: "سرویس اسکنر در دسترس نیست"}"
+                )
+            }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -1115,33 +1163,17 @@ private fun VaultApp(activity: MainActivity) {
         }
         activity.documentScanResultCallback = { bytes ->
             if (bytes != null && bytes.isNotEmpty()) {
-                // Document Scanner output must pass through the same card-specific
-                // perspective correction as camera captures. Never store its raw page
-                // image as if it were a verified bank-card crop.
-                val scanned = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                if (scanned == null) {
-                    cameraErrorMessage = "خواندن تصویر اسکن‌شده ممکن نشد؛ دوباره اسکن کنید."
-                } else {
-                    val scale = minOf(1f, 2400f / maxOf(scanned.width, scanned.height))
-                    val normalized = if (scale < 1f) Bitmap.createScaledBitmap(
-                        scanned, (scanned.width * scale).toInt().coerceAtLeast(1),
-                        (scanned.height * scale).toInt().coerceAtLeast(1), true
-                    ) else scanned
-                    val cropped = try { cropBankCardDocument(normalized) } catch (_: Exception) { null }
-                    if (cropped != null) {
-                        val output = ByteArrayOutputStream()
-                        cropped.compress(Bitmap.CompressFormat.JPEG, 96, output)
-                        latestCardPhoto = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
-                        cameraErrorMessage = "تصویر کارت اصلاح زاویه و برش شد."
-                        cropped.recycle()
-                    } else {
-                        pendingManualCrop = normalized.copy(Bitmap.Config.ARGB_8888, false)
-                        cameraErrorMessage = "مرز کارت خودکار تشخیص داده نشد؛ چهار گوشه کارت را مشخص کنید."
-                    }
-                    if (normalized !== scanned) normalized.recycle()
-                    scanned.recycle()
-                }
-            } else cameraErrorMessage = "اسکن کارت کامل نشد؛ دوباره تلاش کنید."
+                // ML Kit already returns the perspective-corrected, cropped page.
+                // Do not run the old OpenCV/manual crop over it again: that second
+                // crop was discarding valid automatic scans and reopening manual crop.
+                latestCardPhoto = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                cameraErrorMessage = "کارت به‌صورت خودکار برش خورد؛ اطلاعات در حال استخراج است."
+            } else {
+                cameraErrorMessage = "اسکن کارت کامل نشد؛ دوباره تلاش کنید."
+            }
+        }
+        activity.documentScannerErrorCallback = { message ->
+            cameraErrorMessage = message
         }
         activity.documentResultCallback = { requestCode: Int, uri: Uri? ->
             try {
@@ -1198,6 +1230,7 @@ private fun VaultApp(activity: MainActivity) {
             activity.cameraResultCallback = null
             activity.documentResultCallback = null
             activity.documentScanResultCallback = null
+            activity.documentScannerErrorCallback = null
         }
     }
     val authenticateBackup: (String, () -> Unit) -> Unit = { promptTitle, onAuthenticated ->
@@ -1249,8 +1282,8 @@ private fun VaultApp(activity: MainActivity) {
     // Use Android's installed camera app directly. This avoids the Google Play services
     // document-scanner module, which can fail to download on some devices.
     val launchCamera: () -> Unit = {
-        cameraErrorMessage = "دوربین گوشی باز می‌شود؛ کارت را کامل و از روبه‌رو داخل کادر بگیرید."
-        launchLegacyCamera()
+        cameraErrorMessage = "اسکنر هوشمند گوگل باز می‌شود؛ کارت را داخل کادر قرار دهید."
+        activity.startCardDocumentScanner()
     }
     if (!unlocked) {
         Box(Modifier.fillMaxSize().background(Navy).padding(24.dp), contentAlignment = Alignment.Center) {
@@ -1853,15 +1886,7 @@ private fun VaultApp(activity: MainActivity) {
                                         scanningBackSide = false
                                         cardPhoto = ""
                                         latestCardPhoto = null
-                                        if (ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                                            launchCamera()
-                                        } else {
-                                            activity.cameraPermissionResultCallback = { granted ->
-                                                if (granted) launchCamera()
-                                                else cameraErrorMessage = "برای عکس‌برداری باید دسترسی دوربین را مجاز کنید."
-                                            }
-                                            ActivityCompat.requestPermissions(activity, arrayOf(Manifest.permission.CAMERA), 1202)
-                                        }
+                                        launchCamera()
                                     },
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Navy),
@@ -1888,15 +1913,7 @@ private fun VaultApp(activity: MainActivity) {
                                     onClick = {
                                         scanningBackSide = true
                                         latestCardPhoto = null
-                                        if (ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                                            launchCamera()
-                                        } else {
-                                            activity.cameraPermissionResultCallback = { granted ->
-                                                if (granted) launchCamera()
-                                                else { scanningBackSide = false; cameraErrorMessage = "برای اسکن پشت کارت، دسترسی دوربین لازم است." }
-                                            }
-                                            ActivityCompat.requestPermissions(activity, arrayOf(Manifest.permission.CAMERA), 1202)
-                                        }
+                                        launchCamera()
                                     },
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Gold),
