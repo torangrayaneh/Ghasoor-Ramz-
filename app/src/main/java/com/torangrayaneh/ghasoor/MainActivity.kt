@@ -474,7 +474,9 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
             val ratio = longSide / shortSide
             // Reject narrow fragments: a clipped half-card often looks like a
             // plausible rectangle, but its aspect ratio is far from ISO/IEC 7810 ID-1.
-            if (ratio !in 1.18..2.10) return
+            // Keep the accepted geometry close to the ISO ID-1 bank-card ratio.
+            // Broad document ratios allowed rug patterns and unrelated rectangles through.
+            if (ratio !in 1.35..1.90) return
             val areaFraction = contourArea / imageArea
             // Reject the camera frame / photo boundary. Some camera providers
             // return a full-frame contour whose ratio resembles a bank card;
@@ -1560,21 +1562,31 @@ private fun VaultApp(activity: MainActivity) {
                                             (if (candidate.cvv2.isNotBlank()) 10 else 0) +
                                             (if (candidate.cardHolder.isNotBlank()) 5 else 0)
                                     } ?: CardOcrFields()
-                                if (cardNumber.isBlank() && parsed.cardNumber.isNotBlank()) cardNumber = parsed.cardNumber
-                                if (expiry.isBlank() && parsed.expiry.isNotBlank()) expiry = parsed.expiry
-                                if (cvv2.isBlank() && parsed.cvv2.isNotBlank()) cvv2 = parsed.cvv2
-                                if (iban.isBlank() && parsed.iban.isNotBlank()) iban = parsed.iban
-                                if (cardHolder.isBlank() && parsed.cardHolder.isNotBlank()) cardHolder = parsed.cardHolder
-                                val match = detectIranBank(parsed.cardNumber.ifBlank { cardNumber })
-                                if (match != null) {
-                                    bankName = match.name
-                                    if (title.isBlank() || title == editing?.title) title = match.name
-                                }
-                                val found = listOf(parsed.cardNumber, parsed.expiry, parsed.cvv2, parsed.iban, parsed.cardHolder).count { it.isNotBlank() }
-                                cameraErrorMessage = when {
-                                    found >= 3 -> "اسکن چندمرحله‌ای انجام شد؛ اطلاعات استخراج‌شده را بررسی کنید."
-                                    found > 0 -> "بخشی از اطلاعات استخراج شد؛ موارد خالی را بررسی یا دستی تکمیل کنید."
-                                    else -> "متن کارت به‌طور مطمئن خوانده نشد؛ تصویر واضح‌تر یا ورود دستی را انتخاب کنید."
+                                // A rectangle alone is not proof of a bank card. Require a
+                                // checksum/BIN-validated 16-digit PAN or a checksum-valid Iranian
+                                // IBAN before retaining the image. This rejects carpet/table crops
+                                // even when OpenCV finds a convincing rectangular texture.
+                                val verifiedCard = parsed.cardNumber.isNotBlank() || parsed.iban.isNotBlank()
+                                if (!verifiedCard) {
+                                    cardPhoto = ""
+                                    cameraErrorMessage = "این تصویر کارت بانکی تأیید نشد؛ عکس ذخیره نشد. کارت را کامل و واضح بگیرید یا اطلاعات را دستی وارد کنید."
+                                } else {
+                                    if (cardNumber.isBlank() && parsed.cardNumber.isNotBlank()) cardNumber = parsed.cardNumber
+                                    if (expiry.isBlank() && parsed.expiry.isNotBlank()) expiry = parsed.expiry
+                                    if (cvv2.isBlank() && parsed.cvv2.isNotBlank()) cvv2 = parsed.cvv2
+                                    if (iban.isBlank() && parsed.iban.isNotBlank()) iban = parsed.iban
+                                    if (cardHolder.isBlank() && parsed.cardHolder.isNotBlank()) cardHolder = parsed.cardHolder
+                                    val match = detectIranBank(parsed.cardNumber.ifBlank { cardNumber })
+                                    if (match != null) {
+                                        bankName = match.name
+                                        if (title.isBlank() || title == editing?.title) title = match.name
+                                    }
+                                    val found = listOf(parsed.cardNumber, parsed.expiry, parsed.cvv2, parsed.iban, parsed.cardHolder).count { it.isNotBlank() }
+                                    cameraErrorMessage = when {
+                                        found >= 3 -> "کارت تأیید شد؛ اسکن چندمرحله‌ای انجام شد. اطلاعات استخراج‌شده را بررسی کنید."
+                                        found > 0 -> "کارت تأیید شد؛ بخشی از اطلاعات استخراج شد. موارد خالی را دستی تکمیل کنید."
+                                        else -> "کارت تأیید شد؛ اطلاعات خوانا نبود و می‌توانید دستی وارد کنید."
+                                    }
                                 }
                                 variants.forEach { if (it !== bitmap && !it.isRecycled) it.recycle() }
                                 if (!bitmap.isRecycled) bitmap.recycle()
@@ -1649,6 +1661,9 @@ private fun VaultApp(activity: MainActivity) {
                                 }
                                 Button(
                                     onClick = {
+                                        // Never leave an older image visible if this scan fails.
+                                        cardPhoto = ""
+                                        latestCardPhoto = null
                                         if (ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
                                             launchCamera()
                                         } else {
