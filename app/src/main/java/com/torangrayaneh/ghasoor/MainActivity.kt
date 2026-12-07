@@ -1129,6 +1129,24 @@ private fun VaultApp(activity: MainActivity) {
     var backupMessage by remember { mutableStateOf("") }
     var pendingBackup by remember { mutableStateOf<ByteArray?>(null) }
     var pendingReport by remember { mutableStateOf<ByteArray?>(null) }
+    val launchLegacyCamera: () -> Unit = {
+        try {
+            val file = File(activity.cacheDir, "card_${System.currentTimeMillis()}.jpg")
+            cameraFile = file
+            val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
+            val intent = Intent("android.media.action.IMAGE_CAPTURE").apply {
+                putExtra("output", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                clipData = android.content.ClipData.newUri(activity.contentResolver, "card_photo", uri)
+            }
+            cameraErrorMessage = "اسکنر گوگل در دسترس نبود؛ دوربین گوشی باز شد. کارت را کامل داخل کادر بگیرید."
+            if (intent.resolveActivity(activity.packageManager) == null) throw IllegalStateException("برنامه دوربین در گوشی پیدا نشد")
+            activity.startActivityForResult(intent, 1201)
+        } catch (e: Exception) {
+            cameraErrorMessage = "اجرای دوربین ناموفق بود: ${e.localizedMessage ?: "خطای نامشخص"}"
+            cameraFile?.delete(); cameraFile = null
+        }
+    }
     DisposableEffect(activity) {
         activity.cameraResultCallback = { success: Boolean ->
             val file = cameraFile
@@ -1174,6 +1192,7 @@ private fun VaultApp(activity: MainActivity) {
         }
         activity.documentScannerErrorCallback = { message ->
             cameraErrorMessage = message
+            launchLegacyCamera()
         }
         activity.documentResultCallback = { requestCode: Int, uri: Uri? ->
             try {
@@ -1261,28 +1280,10 @@ private fun VaultApp(activity: MainActivity) {
                 .build())
         }
     }
-    val launchLegacyCamera: () -> Unit = {
-        try {
-            val file = File(activity.cacheDir, "card_${System.currentTimeMillis()}.jpg")
-            cameraFile = file
-            val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
-            val intent = Intent("android.media.action.IMAGE_CAPTURE").apply {
-                putExtra("output", uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                clipData = android.content.ClipData.newUri(activity.contentResolver, "card_photo", uri)
-            }
-            cameraErrorMessage = "اسکنر خودکار در این گوشی در دسترس نیست؛ دوربین معمولی فعال شد."
-            if (intent.resolveActivity(activity.packageManager) == null) throw IllegalStateException("برنامه دوربین در گوشی پیدا نشد")
-            activity.startActivityForResult(intent, 1201)
-        } catch (e: Exception) {
-            cameraErrorMessage = "اجرای دوربین ناموفق بود: ${e.localizedMessage ?: "خطای نامشخص"}"
-            cameraFile?.delete(); cameraFile = null
-        }
-    }
-    // Use Android's installed camera app directly. This avoids the Google Play services
-    // document-scanner module, which can fail to download on some devices.
+    // Prefer the perspective-correcting document scanner; fall back to the offline
+    // OpenCV camera/crop flow whenever Google Play services cannot complete the scan.
     val launchCamera: () -> Unit = {
-        cameraErrorMessage = "اسکنر هوشمند گوگل باز می‌شود؛ کارت را داخل کادر قرار دهید."
+        cameraErrorMessage = "اسکنر هوشمند در حال اجراست؛ در صورت خطای سرویس، دوربین جایگزین باز می‌شود."
         activity.startCardDocumentScanner()
     }
     if (!unlocked) {
