@@ -136,8 +136,6 @@ class MainActivity : FragmentActivity() {
             cameraResultCallback?.invoke(resultCode == android.app.Activity.RESULT_OK)
         } else if (requestCode == 1301 || requestCode == 1302 || requestCode == 1303 || requestCode == 1304) {
             documentResultCallback?.invoke(requestCode, if (resultCode == RESULT_OK) data?.data else null)
-        } else if (requestCode == 1301 || requestCode == 1302 || requestCode == 1303 || requestCode == 1304) {
-            documentResultCallback?.invoke(requestCode, if (resultCode == RESULT_OK) data?.data else null)
         }
     }
 }
@@ -478,9 +476,20 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
             // plausible rectangle, but its aspect ratio is far from ISO/IEC 7810 ID-1.
             if (ratio !in 1.18..2.10) return
             val areaFraction = contourArea / imageArea
-            // Very small contours are usually text, carpet texture or only one
-            // corner of the card. Do not auto-save them as a complete card.
-            if (areaFraction !in 0.006..0.90) return
+            // Reject the camera frame / photo boundary. Some camera providers
+            // return a full-frame contour whose ratio resembles a bank card;
+            // accepting it stores the carpet/background as if it were the card.
+            val minX = points.minOf { it.x }
+            val maxX = points.maxOf { it.x }
+            val minY = points.minOf { it.y }
+            val maxY = points.maxOf { it.y }
+            val borderX = input.cols() * 0.018
+            val borderY = input.rows() * 0.018
+            if (minX <= borderX || minY <= borderY ||
+                maxX >= input.cols() - borderX || maxY >= input.rows() - borderY) return
+            // A real card should occupy a distinct region, not almost the entire
+            // photograph. Large ambiguous candidates go to manual corner review.
+            if (areaFraction !in 0.006..0.72) return
             val rectangularity = (contourArea / rectArea).coerceIn(0.0, 1.0)
             if (rectangularity < 0.48) return
 
