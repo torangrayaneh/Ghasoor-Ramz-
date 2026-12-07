@@ -719,7 +719,7 @@ private fun createCardOcrVariants(source: Bitmap): List<Bitmap> {
     // Bank cards are frequently photographed sideways. Run OCR on upright
     // and quarter-turn variants instead of assuming the camera saved portrait orientation.
     for (base in listOf(enlarged, grayBitmap, binaryBitmap)) {
-        for (degrees in listOf(90f, 270f)) {
+        for (degrees in listOf(90f, 180f, 270f)) {
             val matrix = android.graphics.Matrix().apply { postRotate(degrees) }
             variants.add(Bitmap.createBitmap(base, 0, 0, base.width, base.height, matrix, true))
         }
@@ -1585,7 +1585,7 @@ private fun VaultApp(activity: MainActivity) {
                                     }
                                     if (previewBitmap != null) {
                                         Image(bitmap = previewBitmap, contentDescription = "پیش‌نمایش کارت بانکی",
-                                            modifier = Modifier.fillMaxWidth().height(120.dp), contentScale = ContentScale.Fit)
+                                            modifier = Modifier.fillMaxWidth().height(76.dp), contentScale = ContentScale.Fit)
                                     }
                                     TextButton(onClick = { cardPhoto = "" }) { Text("حذف عکس کارت") }
                                 }
@@ -1691,7 +1691,14 @@ private fun manualPerspectiveCrop(source: Bitmap, normalized: List<Offset>): Bit
     return try {
         Utils.bitmapToMat(source, src)
         val pts = normalized.map { Point((it.x * source.width).toDouble(), (it.y * source.height).toDouble()) }
-        val ordered = arrayOf(pts[0], pts[1], pts[2], pts[3])
+        // A bank card is physically landscape (ID-1). Manual corner selection can
+        // follow a portrait camera frame, so rotate the corner order before warping.
+        var ordered = arrayOf(pts[0], pts[1], pts[2], pts[3])
+        val initialWidth = maxOf(distance(ordered[0], ordered[1]), distance(ordered[3], ordered[2]))
+        val initialHeight = maxOf(distance(ordered[0], ordered[3]), distance(ordered[1], ordered[2]))
+        if (initialHeight > initialWidth) {
+            ordered = arrayOf(ordered[3], ordered[0], ordered[1], ordered[2])
+        }
         val w = maxOf(distance(ordered[0], ordered[1]), distance(ordered[3], ordered[2])).toInt().coerceAtLeast(100)
         val h = maxOf(distance(ordered[0], ordered[3]), distance(ordered[1], ordered[2])).toInt().coerceAtLeast(60)
         val from = MatOfPoint2f(*ordered)
