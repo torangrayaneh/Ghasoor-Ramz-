@@ -415,7 +415,7 @@ private fun buildExcelReport(entries: List<VaultEntry>): ByteArray {
  */
 private fun cropBankCardDocument(source: Bitmap): Bitmap? {
     if (!OpenCVLoader.initLocal()) return null
-    val input = Mat(); val gray = Mat(); val blurred = Mat(); val edges = Mat()
+    val input = Mat(); val gray = Mat(); val enhanced = Mat(); val blurred = Mat(); val edges = Mat()
     val masks = ArrayList<Mat>()
     var perspective: Mat? = null
     var bestCorners: Array<Point>? = null
@@ -448,8 +448,10 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
         Utils.bitmapToMat(source, input)
         if (input.empty() || input.cols() < 320 || input.rows() < 240) return null
         Imgproc.cvtColor(input, gray, Imgproc.COLOR_RGBA2GRAY)
-        Imgproc.GaussianBlur(gray, blurred, Size(5.0, 5.0), 0.0)
-        Imgproc.Canny(blurred, edges, 24.0, 88.0)
+        // CLAHE restores local contrast on glossy/dark cards before edge extraction.
+        Imgproc.createCLAHE(2.0, Size(8.0, 8.0)).apply(gray, enhanced)
+        Imgproc.GaussianBlur(enhanced, blurred, Size(5.0, 5.0), 0.0)
+        Imgproc.Canny(blurred, edges, 18.0, 65.0)
 
         // Join interrupted borders caused by glare, reflections and printed patterns.
         val closeKernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0))
@@ -460,7 +462,7 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
         masks.add(closed); closeKernel.release(); dilateKernel.release()
 
         // Multiple adaptive thresholds make the detector less dependent on card/background colors.
-        for (block in intArrayOf(21, 31, 51, 71)) {
+        for (block in intArrayOf(15, 21, 31, 51, 71)) {
             val adaptive = Mat()
             Imgproc.adaptiveThreshold(blurred, adaptive, 255.0, Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
                 Imgproc.THRESH_BINARY, block, 5.0)
@@ -475,7 +477,7 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
         val otsuInverse = Mat(); Core.bitwise_not(otsu, otsuInverse); masks.add(otsuInverse)
 
         val imageArea = input.cols().toDouble() * input.rows().toDouble()
-        val minArea = imageArea * 0.0025
+        val minArea = imageArea * 0.0012
         val maxArea = imageArea * 0.88
 
         fun consider(points: Array<Point>, contourArea: Double, rectArea: Double) {
@@ -488,16 +490,16 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
             val h1 = distance(q[0], q[3]); val h2 = distance(q[1], q[2])
             val width = (w1 + w2) / 2.0; val height = (h1 + h2) / 2.0
             val shortSide = minOf(width, height); val longSide = maxOf(width, height)
-            if (shortSide < 48.0) return
+            if (shortSide < 36.0) return
             val ratio = longSide / shortSide
-            if (ratio !in 1.24..2.05) return
+            if (ratio !in 1.22..2.08) return
             val areaFraction = contourArea / imageArea
-            if (areaFraction !in 0.0025..0.90) return
+            if (areaFraction !in 0.0012..0.90) return
             val rectangularity = (contourArea / rectArea).coerceIn(0.0, 1.0)
-            if (rectangularity < 0.30) return
+            if (rectangularity < 0.22) return
             val widthBalance = minOf(w1, w2) / maxOf(w1, w2).coerceAtLeast(1.0)
             val heightBalance = minOf(h1, h2) / maxOf(h1, h2).coerceAtLeast(1.0)
-            if (widthBalance < 0.18 || heightBalance < 0.18) return
+            if (widthBalance < 0.15 || heightBalance < 0.15) return
             if (q.minOf { it.x } <= 1.0 || q.minOf { it.y } <= 1.0 ||
                 q.maxOf { it.x } >= input.cols() - 1.0 || q.maxOf { it.y } >= input.rows() - 1.0) return
 
@@ -509,12 +511,12 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
                 val denom = kotlin.math.hypot(ax, ay) * kotlin.math.hypot(bx, by)
                 if (denom <= 0.0) return
                 val angle = Math.toDegrees(kotlin.math.acos(((ax * bx + ay * by) / denom).coerceIn(-1.0, 1.0)))
-                if (angle !in 28.0..152.0) return
+                if (angle !in 20.0..160.0) return
                 angleError += kotlin.math.abs(90.0 - angle) / 90.0
             }
             val angleQuality = (1.0 - angleError / 4.0).coerceIn(0.0, 1.0)
             val edgeQuality = edgeSupport(q)
-            if (edgeQuality < 0.012) return
+            if (edgeQuality < 0.004) return
             val ratioQuality = kotlin.math.exp(-5.5 * kotlin.math.abs(kotlin.math.ln(ratio / 1.586)))
             val balanceQuality = kotlin.math.sqrt(widthBalance * heightBalance)
             val areaQuality = when {
@@ -569,7 +571,7 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
 
         val corners = bestCorners ?: return null
         // OCR/card-number verification remains a second gate before saving.
-        if (bestScore < 0.018) return null
+        if (bestScore < 0.010) return null
         var ordered = corners
         val top = (distance(ordered[0], ordered[1]) + distance(ordered[3], ordered[2])) / 2.0
         val side = (distance(ordered[0], ordered[3]) + distance(ordered[1], ordered[2])) / 2.0
@@ -591,7 +593,7 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
     } catch (_: Exception) {
         return null
     } finally {
-        perspective?.release(); input.release(); gray.release(); blurred.release(); edges.release()
+        perspective?.release(); input.release(); gray.release(); enhanced.release(); blurred.release(); edges.release()
         masks.forEach { it.release() }
     }
 }
@@ -605,47 +607,25 @@ private fun orderDocumentCorners(points: Array<Point>): Array<Point> {
     require(points.size == 4)
     val centerX = points.map { it.x }.average()
     val centerY = points.map { it.y }.average()
+    // In image coordinates (Y grows down), increasing atan2 order is clockwise.
     val cyclic = points.sortedBy { kotlin.math.atan2(it.y - centerY, it.x - centerX) }
 
-    // The two opposite long edges are the card's width. Select the pair by
-    // summed length so perspective distortion does not swap width and height.
+    // Pick the pair of opposite long edges; this remains valid under strong
+    // perspective, portrait framing and camera roll.
     val lengths = DoubleArray(4) { i -> distance(cyclic[i], cyclic[(i + 1) % 4]) }
-    val longPairStart = if (lengths[0] + lengths[2] >= lengths[1] + lengths[3]) 0 else 1
-    val a = cyclic[longPairStart]
-    val b = cyclic[(longPairStart + 1) % 4]
-    val c = cyclic[(longPairStart + 2) % 4]
-    val d = cyclic[(longPairStart + 3) % 4]
+    val start = if (lengths[0] + lengths[2] >= lengths[1] + lengths[3]) 0 else 1
+    val a = cyclic[start]
+    val b = cyclic[(start + 1) % 4]
+    val c = cyclic[(start + 2) % 4]
+    val d = cyclic[(start + 3) % 4]
 
-    // Choose the upper of the two long edges in the captured frame. This is
-    // stable for the small left/right camera movements seen during card capture.
-    val firstIsTop = (a.y + b.y) <= (c.y + d.y)
-    val edgeTopA = if (firstIsTop) a else c
-    val edgeTopB = if (firstIsTop) b else d
-    val lowerA = if (firstIsTop) c else a
-    val lowerB = if (firstIsTop) d else b
-
-    val topLeft: Point
-    val topRight: Point
-    if (edgeTopA.x <= edgeTopB.x) {
-        topLeft = edgeTopA
-        topRight = edgeTopB
-    } else {
-        topLeft = edgeTopB
-        topRight = edgeTopA
-    }
-
-    // Match the lower corners to the nearest upper corners, avoiding a
-    // diagonal correspondence when the phone is slightly tilted.
-    val bottomRight: Point
-    val bottomLeft: Point
-    if (distance(topRight, lowerA) <= distance(topRight, lowerB)) {
-        bottomRight = lowerA
-        bottomLeft = lowerB
-    } else {
-        bottomRight = lowerB
-        bottomLeft = lowerA
-    }
-    return arrayOf(topLeft, topRight, bottomRight, bottomLeft)
+    // Canonicalize the long-edge direction: it must point right, or down when
+    // the card is almost vertical in the source image. This avoids corner
+    // swaps and 90/180-degree jumps when the phone tilts left or right.
+    val dx = b.x - a.x
+    val dy = b.y - a.y
+    val firstEdgeCanonical = dx > 0.0 || (kotlin.math.abs(dx) <= kotlin.math.abs(dy) * 0.05 && dy > 0.0)
+    return if (firstEdgeCanonical) arrayOf(a, b, c, d) else arrayOf(c, d, a, b)
 }
 
 private fun distance(a: Point, b: Point): Double =
