@@ -82,6 +82,10 @@ import org.opencv.android.Utils
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.googlecode.tesseract.android.TessBaseAPI
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.ui.res.painterResource
 
 private val Navy = Color(0xFF0B1220)
 private val Panel = Color(0xFF151F30)
@@ -103,7 +107,8 @@ data class VaultEntry(
     val cvv2: String = "",
     val expiry: String = "",
     val iban: String = "",
-    val bankName: String = ""
+    val bankName: String = "",
+    val cardBackPhoto: String = ""
 )
 
 class MainActivity : FragmentActivity() {
@@ -226,7 +231,7 @@ private class VaultStore(private val activity: FragmentActivity) {
                 o.optString("secret"), o.optString("note"), o.optLong("updatedAt", System.currentTimeMillis()),
                 (0 until oldHistory.length()).map { oldHistory.getString(it) }, o.optString("cardPhoto", ""),
                 o.optString("cardNumber", o.optString("username", "")), o.optString("cardHolder", ""),
-                o.optString("cvv2", ""), o.optString("expiry", ""), o.optString("iban", ""), o.optString("bankName", ""))
+                o.optString("cvv2", ""), o.optString("expiry", ""), o.optString("iban", ""), o.optString("bankName", ""), o.optString("cardBackPhoto", ""))
         }
     }
     fun save(entries: List<VaultEntry>) {
@@ -239,7 +244,7 @@ private class VaultStore(private val activity: FragmentActivity) {
                 .put("username", e.username).put("secret", e.secret).put("note", e.note)
                 .put("updatedAt", e.updatedAt).put("history", h).put("cardPhoto", e.cardPhoto)
                 .put("cardNumber", e.cardNumber).put("cardHolder", e.cardHolder).put("cvv2", e.cvv2)
-                .put("expiry", e.expiry).put("iban", e.iban).put("bankName", e.bankName))
+                .put("expiry", e.expiry).put("iban", e.iban).put("bankName", e.bankName).put("cardBackPhoto", e.cardBackPhoto))
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
@@ -256,7 +261,7 @@ private class VaultStore(private val activity: FragmentActivity) {
                 .put("username", e.username).put("secret", e.secret).put("note", e.note)
                 .put("updatedAt", e.updatedAt).put("history", h).put("cardPhoto", e.cardPhoto)
                 .put("cardNumber", e.cardNumber).put("cardHolder", e.cardHolder).put("cvv2", e.cvv2)
-                .put("expiry", e.expiry).put("iban", e.iban).put("bankName", e.bankName))
+                .put("expiry", e.expiry).put("iban", e.iban).put("bankName", e.bankName).put("cardBackPhoto", e.cardBackPhoto))
         }
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val portableKey = SecretKeySpec(derive(backupPassword, salt), "AES")
@@ -281,7 +286,7 @@ private class VaultStore(private val activity: FragmentActivity) {
                 o.optString("secret"), o.optString("note"), o.optLong("updatedAt", System.currentTimeMillis()),
                 (0 until oldHistory.length()).map { oldHistory.getString(it) }, o.optString("cardPhoto", ""),
                 o.optString("cardNumber", o.optString("username", "")), o.optString("cardHolder", ""),
-                o.optString("cvv2", ""), o.optString("expiry", ""), o.optString("iban", ""), o.optString("bankName", ""))
+                o.optString("cvv2", ""), o.optString("expiry", ""), o.optString("iban", ""), o.optString("bankName", ""), o.optString("cardBackPhoto", ""))
         }    }
 
     /**
@@ -861,37 +866,62 @@ private fun parseCardOcrText(rawText: String): CardOcrFields {
     // Holder names are normally printed as a separate uppercase Latin line on cards.
     // Support both an inline label and a name immediately following a holder/name label.
     val holderLabel = Regex("(?i)(?:CARD\\s*HOLDER|CARDHOLDER|ACCOUNT\\s*HOLDER|CARD\\s*OWNER|HOLDER|NAME|صاحب\\s*حساب|نام\\s*(?:صاحب|دارنده)(?:\\s*(?:حساب|کارت))?)")
-    val inlineHolder = Regex("(?im)(?:CARD\\s*HOLDER|CARDHOLDER|ACCOUNT\\s*HOLDER|CARD\\s*OWNER|HOLDER|NAME)\\s*[:：#-]\\s*([A-Z][A-Z .'-]{3,40})")
+    val inlineHolder = Regex("(?im)(?:CARD\\s*HOLDER|CARDHOLDER|ACCOUNT\\s*HOLDER|CARD\\s*OWNER|HOLDER|NAME|نام\\s*(?:صاحب|دارنده)(?:\\s*(?:حساب|کارت))?|صاحب\\s*حساب)\\s*[:：#-]\\s*([\\p{L} .'-]{4,48})")
         .find(text)?.groupValues?.getOrNull(1)?.trim().orEmpty()
     val labelLineIndex = lines.indexOfFirst { holderLabel.containsMatchIn(it) }
     val nextLineHolder = if (labelLineIndex >= 0) lines.getOrNull(labelLineIndex + 1).orEmpty() else ""
     val rejectedHolderWords = setOf(
         "CARD", "HOLDER", "NAME", "DEBIT", "CREDIT", "BANK", "VALID", "THRU",
-        "VISA", "MASTER", "ACCOUNT", "PAYMENT", "SERVICE", "INTERNATIONAL"
+        "VISA", "MASTER", "ACCOUNT", "PAYMENT", "SERVICE", "INTERNATIONAL",
+        "بانک", "کارت", "حساب", "اعتباری", "صادرات", "سرمایه", "ملی", "ملت"
     )
-    // Many Iranian cards print the holder name without an explicit NAME label.
-    // Accept a clean, multi-word Latin-only line as a conservative fallback;
-    // never treat a single bank/brand word as a person's name.
-    val unlabelledNameLines = lines.filter { line ->
-        val cleaned = line.uppercase(Locale.ROOT).replace(Regex("[^A-Z .'-]"), " ").trim()
+    // Persian and Latin multi-word holder names are accepted; bank labels and
+    // isolated OCR fragments are rejected to avoid storing a bank name as a person.
+    val holderCandidates = listOf(inlineHolder, nextLineHolder) + lines
+    val holder = holderCandidates.firstOrNull { candidate ->
+        val cleaned = candidate.replace(Regex("[^\\p{L} .'-]"), " ").trim()
         val words = cleaned.split(Regex("\\s+")).filter { it.isNotBlank() }
-        cleaned.matches(Regex("[A-Z][A-Z .'-]{3,40}")) &&
-            words.size in 2..4 &&
-            words.none { it in rejectedHolderWords } &&
-            words.all { word -> word.length >= 2 && word.any(Char::isLetter) }
-    }
-    val holderCandidates = listOf(inlineHolder, nextLineHolder) + unlabelledNameLines
-    val holder = holderCandidates.firstNotNullOfOrNull { candidate ->
-        val cleaned = candidate.uppercase(Locale.ROOT).replace(Regex("[^A-Z .'-]"), " ").trim()
-        val words = cleaned.split(Regex("\\s+")).filter { it.isNotBlank() }
-        cleaned.takeIf {
-            it.matches(Regex("[A-Z][A-Z .'-]{3,40}")) &&
-                words.size >= 2 &&
-                words.none { word -> word in rejectedHolderWords } &&
-                words.all { word -> word.any(Char::isLetter) }
-        }
-    }.orEmpty()
+        words.size in 2..4 &&
+            words.none { it.uppercase(Locale.ROOT) in rejectedHolderWords } &&
+            words.all { word -> word.length >= 2 && word.any(Char::isLetter) } &&
+            cleaned.length in 4..48
+    }?.trim().orEmpty()
     return CardOcrFields(pan, expiry, cvv, iban, holder)
+}
+
+private val tesseractLock = Any()
+
+/** Offline Persian OCR; the fas model is bundled into the APK by the Android build workflow. */
+private fun recognizePersianText(context: Context, bitmap: Bitmap): String = synchronized(tesseractLock) {
+    val root = File(context.filesDir, "persian_ocr")
+    val tessdata = File(root, "tessdata")
+    val model = File(tessdata, "fas.traineddata")
+    if (!model.exists()) {
+        if (!tessdata.exists() && !tessdata.mkdirs()) return@synchronized ""
+        try {
+            context.assets.open("tessdata/fas.traineddata").use { input ->
+                model.outputStream().use { output -> input.copyTo(output) }
+            }
+        } catch (_: Exception) { return@synchronized "" }
+    }
+    val api = TessBaseAPI()
+    try {
+        if (!api.init(root.absolutePath, "fas")) return@synchronized ""
+        api.setVariable("preserve_interword_spaces", "1")
+        api.setImage(bitmap)
+        api.utF8Text.orEmpty()
+    } catch (_: Exception) {
+        ""
+    } finally {
+        try { api.end() } catch (_: Exception) { }
+    }
+}
+
+private fun extractBackCvvCandidate(raw: String): String {
+    val candidates = raw.lines().map { it.trim() }
+        .filter { it.matches(Regex("[0-9۰-۹٠-٩]{3,4}")) }
+        .map { normalizeDigits(it) }.distinct()
+    return candidates.singleOrNull().orEmpty()
 }
 
 private fun isValidCardNumber(number: String): Boolean {
@@ -1532,6 +1562,8 @@ private fun VaultApp(activity: MainActivity) {
         var secret by remember { mutableStateOf(editing?.secret ?: "") }
         var note by remember { mutableStateOf(editing?.note ?: "") }
         var cardPhoto by remember { mutableStateOf(editing?.cardPhoto ?: "") }
+        var cardBackPhoto by remember { mutableStateOf(editing?.cardBackPhoto ?: "") }
+        var scanningBackSide by remember { mutableStateOf(false) }
         var cardNumber by remember { mutableStateOf(editing?.cardNumber?.takeIf { it.isNotBlank() } ?: editing?.username.orEmpty()) }
         var cardHolder by remember { mutableStateOf(editing?.cardHolder ?: "") }
         var cvv2 by remember { mutableStateOf(editing?.cvv2 ?: "") }
@@ -1546,8 +1578,10 @@ private fun VaultApp(activity: MainActivity) {
                     val raw = Base64.decode(cardPhoto, Base64.NO_WRAP)
                     val bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.size)
                     if (bitmap != null) {
+                        val persianText = withContext(Dispatchers.IO) { recognizePersianText(activity, bitmap) }
                         val variants = createCardOcrVariants(bitmap)
                         val recognizedTexts = ArrayList<String>()
+                        if (persianText.isNotBlank()) recognizedTexts.add(persianText)
                         lateinit var runOcrPass: (Int) -> Unit
                         runOcrPass = { index ->
                             if (index >= variants.size) {
@@ -1608,9 +1642,30 @@ private fun VaultApp(activity: MainActivity) {
                 }
             }
         }
+        LaunchedEffect(cardBackPhoto) {
+            if (cardBackPhoto.isNotBlank()) {
+                try {
+                    val rawBack = Base64.decode(cardBackPhoto, Base64.NO_WRAP)
+                    val backBitmap = BitmapFactory.decodeByteArray(rawBack, 0, rawBack.size)
+                    if (backBitmap != null) {
+                        val backText = withContext(Dispatchers.IO) { recognizePersianText(activity, backBitmap) }
+                        val parsedBack = parseCardOcrText(backText)
+                        if (cvv2.isBlank()) cvv2 = parsedBack.cvv2.ifBlank { extractBackCvvCandidate(backText) }
+                        if (iban.isBlank() && isValidIranianIban(parsedBack.iban)) iban = parsedBack.iban
+                        if (cardHolder.isBlank() && parsedBack.cardHolder.isNotBlank()) cardHolder = parsedBack.cardHolder
+                        cameraErrorMessage = if (cvv2.isNotBlank()) "پشت کارت اسکن شد؛ CVV2 استخراج شد، لطفاً بررسی کنید."
+                            else "پشت کارت ذخیره شد؛ اگر CVV2 خوانده نشد، آن را دستی وارد کنید."
+                        backBitmap.recycle()
+                    }
+                } catch (_: Exception) {
+                    cameraErrorMessage = "پشت کارت ذخیره شد؛ استخراج خودکار انجام نشد."
+                }
+            }
+        }
         LaunchedEffect(latestCardPhoto) {
             latestCardPhoto?.let {
-                cardPhoto = it
+                if (scanningBackSide) cardBackPhoto = it else cardPhoto = it
+                scanningBackSide = false
                 latestCardPhoto = null
                 cameraErrorMessage = ""
             }
@@ -1693,7 +1748,36 @@ private fun VaultApp(activity: MainActivity) {
                                         Image(bitmap = previewBitmap, contentDescription = "پیش‌نمایش کارت بانکی",
                                             modifier = Modifier.fillMaxWidth().height(76.dp), contentScale = ContentScale.Fit)
                                     }
-                                    TextButton(onClick = { cardPhoto = "" }) { Text("حذف عکس کارت") }
+                                    TextButton(onClick = { cardPhoto = "" }) { Text("حذف عکس روی کارت") }
+                                }
+                                Button(
+                                    onClick = {
+                                        scanningBackSide = true
+                                        latestCardPhoto = null
+                                        if (ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                            launchCamera()
+                                        } else {
+                                            activity.cameraPermissionResultCallback = { granted ->
+                                                if (granted) launchCamera()
+                                                else { scanningBackSide = false; cameraErrorMessage = "برای اسکن پشت کارت، دسترسی دوربین لازم است." }
+                                            }
+                                            ActivityCompat.requestPermissions(activity, arrayOf(Manifest.permission.CAMERA), 1202)
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Gold),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Icon(Icons.Filled.Flip, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (cardBackPhoto.isBlank()) "اسکن پشت کارت (CVV2)" else "اسکن مجدد پشت کارت")
+                                }
+                                if (cardBackPhoto.isNotBlank()) {
+                                    val backBytes = remember(cardBackPhoto) { Base64.decode(cardBackPhoto, Base64.NO_WRAP) }
+                                    val backPreview = remember(cardBackPhoto) { BitmapFactory.decodeByteArray(backBytes, 0, backBytes.size)?.asImageBitmap() }
+                                    if (backPreview != null) Image(backPreview, contentDescription = "پیش‌نمایش پشت کارت",
+                                        modifier = Modifier.fillMaxWidth().height(64.dp), contentScale = ContentScale.Fit)
+                                    TextButton(onClick = { cardBackPhoto = "" }) { Text("حذف عکس پشت کارت") }
                                 }
                             }
                         }
@@ -1709,8 +1793,18 @@ private fun VaultApp(activity: MainActivity) {
                         val bankMatch = detectIranBank(cardNumber)
                         if (bankMatch != null) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Surface(shape = RoundedCornerShape(12.dp), color = Gold.copy(alpha = 0.16f), modifier = Modifier.size(48.dp)) {
-                                    Box(contentAlignment = Alignment.Center) { Text(bankMatch.logo, color = Gold, fontWeight = FontWeight.Bold) }
+                                val logoResId = remember(bankMatch.logo) {
+                                    context.resources.getIdentifier(bankMatch.logo, "drawable", context.packageName)
+                                }
+                                Surface(shape = RoundedCornerShape(12.dp), color = Color.White, modifier = Modifier.size(48.dp)) {
+                                    if (logoResId != 0) {
+                                        Image(painter = painterResource(logoResId), contentDescription = bankMatch.name,
+                                            modifier = Modifier.fillMaxSize().padding(5.dp), contentScale = ContentScale.Fit)
+                                    } else {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(bankMatch.name.take(1), color = Navy, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
                                 }
                                 Column {
                                     Text(bankName.ifBlank { bankMatch.name }, color = Cream, fontWeight = FontWeight.Bold)
@@ -1753,12 +1847,12 @@ private fun VaultApp(activity: MainActivity) {
                         val updated = if (old == null) VaultEntry(
                             savedTitle, category, savedUsername, secret, note, cardPhoto = cardPhoto,
                             cardNumber = cardNumber, cardHolder = cardHolder, cvv2 = cvv2,
-                            expiry = expiry, iban = iban, bankName = resolvedBankName
+                            expiry = expiry, iban = iban, bankName = resolvedBankName, cardBackPhoto = cardBackPhoto
                         ) else old.copy(
                             title = savedTitle, category = category, username = savedUsername,
                             secret = secret, note = note, updatedAt = System.currentTimeMillis(), cardPhoto = cardPhoto,
                             cardNumber = cardNumber, cardHolder = cardHolder, cvv2 = cvv2,
-                            expiry = expiry, iban = iban, bankName = resolvedBankName,
+                            expiry = expiry, iban = iban, bankName = resolvedBankName, cardBackPhoto = cardBackPhoto,
                             history = if (secret != old.secret && secret.isNotBlank()) old.history + old.secret else old.history
                         )
                         try {
