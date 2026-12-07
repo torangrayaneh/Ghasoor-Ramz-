@@ -12,8 +12,8 @@ android {
         applicationId = "com.torangrayaneh.ghasoor"
         minSdk = 23
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.9"
+        versionCode = 11
+        versionName = "2.0"
         // The target Poco handset uses ARM; omit emulator-only x86 binaries to keep the APK compact.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -69,7 +69,6 @@ dependencies {
     implementation("org.opencv:opencv:4.10.0")
     // Bundled on-device OCR; does not require Google Play Services at runtime.
     implementation("com.google.mlkit:text-recognition:16.0.1")
-    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
     // Offline Persian-script OCR used for Iranian cardholder names and back-side digits.
     implementation("com.rmtheis:tess-two:9.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
