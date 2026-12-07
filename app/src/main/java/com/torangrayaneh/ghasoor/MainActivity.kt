@@ -136,7 +136,7 @@ class MainActivity : FragmentActivity() {
                 val bytes = imageUri?.let { uri ->
                     contentResolver.openInputStream(uri)?.use { it.readBytes() }
                 }
-                if (!bytes.isNullOrEmpty()) {
+                if (bytes != null && bytes.isNotEmpty()) {
                     documentScanResultCallback?.invoke(bytes)
                 } else {
                     documentScannerErrorCallback?.invoke("اسکنر تصویری از کارت تحویل نداد؛ دوباره تلاش کنید.")
