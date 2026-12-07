@@ -1727,6 +1727,7 @@ private fun VaultApp(activity: MainActivity) {
                                 Button(
                                     onClick = {
                                         // Never leave an older image visible if this scan fails.
+                                        scanningBackSide = false
                                         cardPhoto = ""
                                         latestCardPhoto = null
                                         if (ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
@@ -1845,12 +1846,16 @@ private fun VaultApp(activity: MainActivity) {
             confirmButton = {
                 TextButton(onClick = {
                     val isBankCard = category == "بانک و کارت بانکی"
-                    val hasBankData = cardNumber.isNotBlank() || cardPhoto.isNotBlank() || cvv2.isNotBlank() || iban.isNotBlank() || expiry.isNotBlank()
+                    val hasBankData = cardNumber.isNotBlank() || cardPhoto.isNotBlank() || cardBackPhoto.isNotBlank() || cvv2.isNotBlank() || iban.isNotBlank() || expiry.isNotBlank()
                     val resolvedBankName = bankName.ifBlank { detectIranBank(cardNumber)?.name.orEmpty() }
                     val resolvedTitle = title.ifBlank {
                         resolvedBankName.ifBlank { "کارت بانکی ${cardNumber.takeLast(4).ifBlank { "جدید" }}" }
                     }
-                    if ((if (isBankCard) hasBankData else title.isNotBlank() && secret.isNotBlank())) {
+                    if ((if (isBankCard) hasBankData &&
+                        (cardNumber.isBlank() || isValidCardNumber(cardNumber)) &&
+                        (iban.isBlank() || isValidIranianIban(iban)) &&
+                        (cvv2.isBlank() || cvv2.length in 3..4)
+                    else title.isNotBlank() && secret.isNotBlank())) {
                         val old = editing
                         val savedUsername = if (isBankCard) cardNumber else username
                         val savedTitle = if (isBankCard) resolvedTitle else title
@@ -1880,7 +1885,13 @@ private fun VaultApp(activity: MainActivity) {
                             Toast.makeText(activity, "ذخیره ناموفق بود: ${e.localizedMessage ?: "خطای حافظه"}", Toast.LENGTH_LONG).show()
                         }
                     } else {
-                        Toast.makeText(activity, if (title.isBlank()) "عنوان را وارد کنید." else "حداقل شماره کارت یا عکس کارت را وارد کنید.", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(activity, when {
+                            cardNumber.isNotBlank() && !isValidCardNumber(cardNumber) -> "شماره کارت معتبر نیست؛ رقم‌ها را بررسی کنید."
+                            iban.isNotBlank() && !isValidIranianIban(iban) -> "شماره شبا معتبر نیست؛ اصلاح کنید."
+                            cvv2.isNotBlank() && cvv2.length !in 3..4 -> "CVV2 باید ۳ یا ۴ رقم باشد."
+                            title.isBlank() -> "عنوان را وارد کنید."
+                            else -> "حداقل شماره کارت یا عکس کارت را وارد کنید."
+                        }, Toast.LENGTH_SHORT).show()
                     }
                 }) { Text("ذخیره امن") }
             },
