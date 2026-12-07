@@ -651,25 +651,35 @@ private data class BankMatch(val name: String, val logo: String, val confirmed: 
 private fun detectIranBank(rawNumber: String): BankMatch? {
     val number = normalizeDigits(rawNumber).filter { it.isDigit() }
     val banks = listOf(
-        Triple("627412", "بانک اقتصاد نوین", "EN"),
-        Triple("603799", "بانک ملی ایران", "M"),
-        Triple("589210", "بانک سپه", "S"),
-        Triple("610433", "بانک ملت", "M"),
-        Triple("603770", "بانک کشاورزی", "K"),
-        Triple("628023", "بانک مسکن", "MS"),
-        Triple("627760", "پست بانک ایران", "P"),
-        Triple("639347", "بانک پاسارگاد", "P"),
-        Triple("502229", "بانک پاسارگاد", "P"),
-        Triple("622106", "بانک پارسیان", "PA"),
-        Triple("627884", "بانک پارسیان", "PA"),
-        Triple("589463", "بانک رفاه کارگران", "R"),
-        Triple("603769", "بانک صادرات ایران", "S"),
-        Triple("502806", "بانک شهر", "SH"),
-        Triple("505416", "بانک گردشگری", "G"),
-        Triple("636214", "بانک آینده", "A"),
-        Triple("505785", "بانک ایران‌زمین", "IZ"),
-        Triple("606373", "بانک قرض‌الحسنه مهر ایران", "ME"),
-        Triple("639607", "بانک سرمایه", "S")
+        Triple("627412", "بانک اقتصاد نوین", "bank_eghtesad_novin"),
+        Triple("603799", "بانک ملی ایران", "bank_melli"),
+        Triple("589210", "بانک سپه", "bank_sepah"),
+        Triple("610433", "بانک ملت", "bank_mellat"),
+        Triple("603770", "بانک کشاورزی", "bank_keshavarzi"),
+        Triple("628023", "بانک مسکن", "bank_maskan"),
+        Triple("627760", "پست بانک ایران", "bank_post"),
+        Triple("639347", "بانک پاسارگاد", "bank_pasargad"),
+        Triple("502229", "بانک پاسارگاد", "bank_pasargad"),
+        Triple("622106", "بانک پارسیان", "bank_parsian"),
+        Triple("627884", "بانک پارسیان", "bank_parsian"),
+        Triple("589463", "بانک رفاه کارگران", "bank_refah"),
+        Triple("603769", "بانک صادرات ایران", "bank_saderat"),
+        Triple("502806", "بانک شهر", "bank_shahr"),
+        Triple("505416", "بانک گردشگری", "bank_gardeshgari"),
+        Triple("636214", "بانک آینده", "bank_ayandeh"),
+        Triple("505785", "بانک ایران‌زمین", "bank_iran_zamin"),
+        Triple("606373", "بانک قرض‌الحسنه مهر ایران", "bank_mehr_iran"),
+        Triple("639607", "بانک سرمایه", "bank_sarmayeh"),
+        Triple("585983", "بانک تجارت", "bank_tejarat"),
+        Triple("627353", "بانک تجارت", "bank_tejarat"),
+        Triple("627488", "بانک کارآفرین", "bank_karafarin"),
+        Triple("639346", "بانک سینا", "bank_sina"),
+        Triple("621986", "بانک سامان", "bank_saman"),
+        Triple("502938", "بانک دی", "bank_dey"),
+        Triple("585947", "بانک خاورمیانه", "bank_khavarmianeh"),
+        Triple("627648", "بانک توسعه صادرات", "bank_tosee_saderat"),
+        Triple("502908", "بانک توسعه تعاون", "bank_tosee_taavon"),
+        Triple("627961", "بانک صنعت و معدن", "bank_sanat_madan")
     )
     val exact = banks.firstOrNull { number.startsWith(it.first) }
     if (exact != null) return BankMatch(exact.second, exact.third, number.length >= 6)
@@ -909,7 +919,7 @@ private fun recognizePersianText(context: Context, bitmap: Bitmap): String = syn
         if (!api.init(root.absolutePath, "fas")) return@synchronized ""
         api.setVariable("preserve_interword_spaces", "1")
         api.setImage(bitmap)
-        api.utF8Text.orEmpty()
+        api.getUTF8Text().orEmpty()
     } catch (_: Exception) {
         ""
     } finally {
