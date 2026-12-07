@@ -92,7 +92,9 @@ data class VaultEntry(
     val note: String,
     val updatedAt: Long = System.currentTimeMillis(),
     val history: List<String> = emptyList(),
-    val cardPhoto: String = ""
+    val cardPhoto: String = "",
+    val cardBackPhoto: String = "",
+    val cardCvv2: String = ""
 )
 
 class MainActivity : FragmentActivity() {
@@ -215,7 +217,8 @@ private class VaultStore(private val activity: FragmentActivity) {
             val oldHistory = o.optJSONArray("history") ?: JSONArray()
             VaultEntry(o.optString("title"), o.optString("category"), o.optString("username"),
                 o.optString("secret"), o.optString("note"), o.optLong("updatedAt", System.currentTimeMillis()),
-                (0 until oldHistory.length()).map { oldHistory.getString(it) }, o.optString("cardPhoto", ""))
+                (0 until oldHistory.length()).map { oldHistory.getString(it) }, o.optString("cardPhoto", ""),
+                o.optString("cardBackPhoto", ""), o.optString("cardCvv2", ""))
         }
     }
     fun save(entries: List<VaultEntry>) {
@@ -226,7 +229,8 @@ private class VaultStore(private val activity: FragmentActivity) {
             e.history.forEach { h.put(it) }
             array.put(JSONObject().put("title", e.title).put("category", e.category)
                 .put("username", e.username).put("secret", e.secret).put("note", e.note)
-                .put("updatedAt", e.updatedAt).put("history", h).put("cardPhoto", e.cardPhoto))
+                .put("updatedAt", e.updatedAt).put("history", h).put("cardPhoto", e.cardPhoto)
+                .put("cardBackPhoto", e.cardBackPhoto).put("cardCvv2", e.cardCvv2))
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
@@ -241,7 +245,8 @@ private class VaultStore(private val activity: FragmentActivity) {
             e.history.forEach { h.put(it) }
             array.put(JSONObject().put("title", e.title).put("category", e.category)
                 .put("username", e.username).put("secret", e.secret).put("note", e.note)
-                .put("updatedAt", e.updatedAt).put("history", h).put("cardPhoto", e.cardPhoto))
+                .put("updatedAt", e.updatedAt).put("history", h).put("cardPhoto", e.cardPhoto)
+                .put("cardBackPhoto", e.cardBackPhoto).put("cardCvv2", e.cardCvv2))
         }
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val portableKey = SecretKeySpec(derive(backupPassword, salt), "AES")
@@ -264,7 +269,8 @@ private class VaultStore(private val activity: FragmentActivity) {
             val oldHistory = o.optJSONArray("history") ?: JSONArray()
             VaultEntry(o.optString("title"), o.optString("category"), o.optString("username"),
                 o.optString("secret"), o.optString("note"), o.optLong("updatedAt", System.currentTimeMillis()),
-                (0 until oldHistory.length()).map { oldHistory.getString(it) }, o.optString("cardPhoto", ""))
+                (0 until oldHistory.length()).map { oldHistory.getString(it) }, o.optString("cardPhoto", ""),
+                o.optString("cardBackPhoto", ""), o.optString("cardCvv2", ""))
         }    }
 
     /**
@@ -570,6 +576,32 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
     }
 }
 
+
+/**
+ * Reads only a CVV/CVC value explicitly labelled on the reverse side.
+ * Unlabelled 3-4 digit sequences are deliberately ignored to avoid false fills.
+ */
+private fun recognizeCardBackCvv(bitmap: Bitmap, onResult: (String) -> Unit) {
+    val recognizer = com.google.mlkit.vision.text.TextRecognition.getClient(
+        com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS
+    )
+    val image = com.google.mlkit.vision.common.InputImage.fromBitmap(bitmap, 0)
+    recognizer.process(image)
+        .addOnSuccessListener { result ->
+            val normalized = result.text
+                .replace('۰', '0').replace('۱', '1').replace('۲', '2').replace('۳', '3')
+                .replace('۴', '4').replace('۵', '5').replace('۶', '6').replace('۷', '7')
+                .replace('۸', '8').replace('۹', '9')
+                .replace('٠', '0').replace('١', '1').replace('٢', '2').replace('٣', '3')
+                .replace('٤', '4').replace('٥', '5').replace('٦', '6').replace('٧', '7')
+                .replace('٨', '8').replace('٩', '9')
+            val match = Regex("(?i)\\b(?:CVV2?|CVC2?)\\s*[:：-]?\\s*(\\d{3,4})\\b").find(normalized)
+            onResult(match?.groupValues?.getOrNull(1).orEmpty())
+        }
+        .addOnFailureListener { onResult("") }
+        .addOnCompleteListener { recognizer.close() }
+}
+
 private fun orderDocumentCorners(points: Array<Point>): Array<Point> {
     val centerX = points.map { it.x }.average()
     val centerY = points.map { it.y }.average()
@@ -629,6 +661,9 @@ private fun VaultApp(activity: MainActivity) {
     val context = LocalContext.current
     var cameraFile by remember { mutableStateOf<File?>(null) }
     var latestCardPhoto by remember { mutableStateOf<String?>(null) }
+    var latestCardBackPhoto by remember { mutableStateOf<String?>(null) }
+    var pendingBackSideScan by remember { mutableStateOf(false) }
+    var cardScanText by remember { mutableStateOf("") }
     var cameraErrorMessage by remember { mutableStateOf("") }
     var pendingManualCrop by remember { mutableStateOf<Bitmap?>(null) }
     var showBackupDialog by remember { mutableStateOf(false) }
@@ -650,8 +685,10 @@ private fun VaultApp(activity: MainActivity) {
                     if (cropped != null) {
                         val output = ByteArrayOutputStream()
                         cropped.compress(Bitmap.CompressFormat.JPEG, 92, output)
-                        latestCardPhoto = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
-                        cameraErrorMessage = "کارت برش داده شد."
+                        val encoded = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+                        if (pendingBackSideScan) latestCardBackPhoto = encoded else latestCardPhoto = encoded
+                        cameraErrorMessage = if (pendingBackSideScan) "تصویر پشت کارت ثبت شد؛ CVV2 را بررسی کنید." else "تصویر روی کارت برش داده شد."
+                        if (pendingBackSideScan) recognizeCardBackCvv(cropped) { candidate -> if (candidate.isNotBlank()) cardScanText = candidate }
                         cropped.recycle()
                     } else {
                         pendingManualCrop = resized.copy(Bitmap.Config.ARGB_8888, false)
@@ -670,7 +707,8 @@ private fun VaultApp(activity: MainActivity) {
         }
         activity.documentScanResultCallback = { bytes ->
             if (bytes != null && bytes.isNotEmpty()) {
-                latestCardPhoto = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                if (pendingBackSideScan) latestCardBackPhoto = encoded else latestCardPhoto = encoded
                 cameraErrorMessage = ""
             } else cameraErrorMessage = "اسکن کارت کامل نشد؛ دوباره تلاش کنید."
         }
@@ -1197,7 +1235,21 @@ private fun VaultApp(activity: MainActivity) {
         var secret by remember { mutableStateOf(editing?.secret ?: "") }
         var note by remember { mutableStateOf(editing?.note ?: "") }
         var cardPhoto by remember { mutableStateOf(editing?.cardPhoto ?: "") }
-        LaunchedEffect(latestCardPhoto) {
+        var cardBackPhoto by remember { mutableStateOf(editing?.cardBackPhoto ?: "") }
+        var cardCvv2 by remember { mutableStateOf(editing?.cardCvv2 ?: "") }
+        LaunchedEffect(latestCardBackPhoto) {
+        latestCardBackPhoto?.let {
+            cardBackPhoto = it
+            latestCardBackPhoto = null
+        }
+    }
+    LaunchedEffect(cardScanText) {
+        if (cardScanText.isNotBlank()) {
+            cardCvv2 = cardScanText
+            cardScanText = ""
+        }
+    }
+    LaunchedEffect(latestCardPhoto) {
             latestCardPhoto?.let {
                 cardPhoto = it
                 latestCardPhoto = null
@@ -1224,6 +1276,7 @@ private fun VaultApp(activity: MainActivity) {
                     OutlinedTextField(note, { note = it }, label = { Text("یادداشت") }, modifier = Modifier.fillMaxWidth())
                     if (category == "بانک و کارت بانکی") {
                         OutlinedButton(onClick = {
+                            pendingBackSideScan = false
                             if (ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
                                 launchCamera()
                             } else {
@@ -1235,6 +1288,21 @@ private fun VaultApp(activity: MainActivity) {
                             }
                         }, modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Filled.CameraAlt, null); Spacer(Modifier.width(8.dp)); Text(if (cardPhoto.isBlank()) "عکس‌برداری از کارت" else "گرفتن عکس جدید")
+                        }
+                        OutlinedButton(onClick = {
+                            pendingBackSideScan = true
+                            if (ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) launchCamera()
+                            else {
+                                activity.cameraPermissionResultCallback = { granted -> if (granted) launchCamera() else cameraErrorMessage = "برای اسکن پشت کارت، دسترسی دوربین را مجاز کنید." }
+                                ActivityCompat.requestPermissions(activity, arrayOf(Manifest.permission.CAMERA), 1202)
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Filled.CreditCard, null); Spacer(Modifier.width(8.dp)); Text("اسکن پشت کارت (CVV2)")
+                        }
+                        OutlinedTextField(cardCvv2, { cardCvv2 = it.filter(Char::isDigit).take(4) }, label = { Text("CVV2") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        if (cardBackPhoto.isNotBlank()) {
+                            Text("تصویر پشت کارت ثبت شده است.", color = Gold, style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { cardBackPhoto = "" }) { Text("حذف تصویر پشت کارت") }
                         }
                         if (cameraErrorMessage.isNotBlank()) Text(cameraErrorMessage, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                         if (cardPhoto.isNotBlank()) {
@@ -1260,9 +1328,10 @@ private fun VaultApp(activity: MainActivity) {
                 TextButton(onClick = {
                     if (title.isNotBlank() && secret.isNotBlank()) {
                         val old = editing
-                        val updated = if (old == null) VaultEntry(title, category, username, secret, note, cardPhoto = cardPhoto)
+                        val updated = if (old == null) VaultEntry(title, category, username, secret, note, cardPhoto = cardPhoto, cardBackPhoto = cardBackPhoto, cardCvv2 = cardCvv2)
                         else old.copy(title = title, category = category, username = username,
                             secret = secret, note = note, updatedAt = System.currentTimeMillis(), cardPhoto = cardPhoto,
+                            cardBackPhoto = cardBackPhoto, cardCvv2 = cardCvv2,
                             history = if (secret != old.secret) old.history + old.secret else old.history)
                         entries = if (old == null) entries + updated else entries.map { if (it == old) updated else it }
                         store.save(entries); if (sessionBackupPassword.isNotBlank()) { try { store.writeAutomaticBackup(entries, sessionBackupPassword) } catch (_: Exception) { backupMessage = "ذخیره اطلاعات انجام شد، اما تهیه پشتیبان خودکار ناموفق بود." } }; showAdd = false; editing = null
