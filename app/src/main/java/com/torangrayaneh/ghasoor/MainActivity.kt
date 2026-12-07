@@ -785,8 +785,9 @@ private fun parseCardOcrText(rawText: String): CardOcrFields {
             for (start in 0..(digits.length - 16)) panCandidates.add(digits.substring(start, start + 16))
         }
     }
-    val pan = panCandidates.firstOrNull(::isValidCardNumber)
-        ?: panCandidates.firstOrNull().orEmpty()
+    // Never auto-fill a 16-digit sequence unless it passes the PAN checksum.
+    // This prevents unrelated document IDs and concatenated OCR fragments being saved as a card number.
+    val pan = panCandidates.firstOrNull(::isValidCardNumber).orEmpty()
 
     // Iranian cards commonly print the Solar Hijri expiry as YYYY/MM (for example 1406/03),
     // while some cards use MM/YY. Accept both layouts without swapping their digits.
@@ -1477,7 +1478,17 @@ private fun VaultApp(activity: MainActivity) {
                         lateinit var runOcrPass: (Int) -> Unit
                         runOcrPass = { index ->
                             if (index >= variants.size) {
-                                val parsed = parseCardOcrText(recognizedTexts.joinToString("\n"))
+                                // Evaluate each OCR view independently. Joining all rotated/processed
+                                // views can concatenate unrelated digits into a false 16-digit PAN.
+                                val parsed = recognizedTexts
+                                    .map(::parseCardOcrText)
+                                    .maxByOrNull { candidate ->
+                                        (if (candidate.cardNumber.isNotBlank()) 100 else 0) +
+                                            (if (candidate.iban.isNotBlank()) 30 else 0) +
+                                            (if (candidate.expiry.isNotBlank()) 20 else 0) +
+                                            (if (candidate.cvv2.isNotBlank()) 10 else 0) +
+                                            (if (candidate.cardHolder.isNotBlank()) 5 else 0)
+                                    } ?: CardOcrFields()
                                 if (cardNumber.isBlank() && parsed.cardNumber.isNotBlank()) cardNumber = parsed.cardNumber
                                 if (expiry.isBlank() && parsed.expiry.isNotBlank()) expiry = parsed.expiry
                                 if (cvv2.isBlank() && parsed.cvv2.isNotBlank()) cvv2 = parsed.cvv2
