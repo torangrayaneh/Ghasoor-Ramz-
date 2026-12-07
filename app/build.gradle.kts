@@ -12,8 +12,8 @@ android {
         applicationId = "com.torangrayaneh.ghasoor"
         minSdk = 23
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.7"
+        versionCode = 9
+        versionName = "1.8"
     }
 
     // Release APKs must always use the same private keystore.
@@ -67,6 +67,8 @@ dependencies {
     implementation("org.opencv:opencv:4.10.0")
     // Bundled on-device OCR; does not require Google Play Services at runtime.
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    // Offline Persian-script OCR used for Iranian cardholder names and back-side digits.
+    implementation("com.rmtheis:tess-two:9.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
