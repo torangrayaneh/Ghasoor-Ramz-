@@ -692,8 +692,8 @@ private fun createCardOcrVariants(source: Bitmap): List<Bitmap> {
     val variants = ArrayList<Bitmap>()
     variants.add(source)
     val scale = if (source.width < 1200) 2f else 1f
-    val width = (source.width * scale).toInt().coerceAtMost(2400)
-    val height = (source.height * scale).toInt().coerceAtMost(1600)
+    val width = (source.width * scale).toInt().coerceAtMost(1800)
+    val height = (source.height * scale).toInt().coerceAtMost(1200)
     val enlarged = Bitmap.createScaledBitmap(source, width, height, true)
     if (enlarged !== source) variants.add(enlarged)
 
@@ -711,8 +711,19 @@ private fun createCardOcrVariants(source: Bitmap): List<Bitmap> {
         val threshold = if (contrast > 158) 255 else 0
         binary[i] = android.graphics.Color.rgb(threshold, threshold, threshold)
     }
-    variants.add(Bitmap.createBitmap(gray, width, height, Bitmap.Config.ARGB_8888))
-    variants.add(Bitmap.createBitmap(binary, width, height, Bitmap.Config.ARGB_8888))
+    val grayBitmap = Bitmap.createBitmap(gray, width, height, Bitmap.Config.ARGB_8888)
+    val binaryBitmap = Bitmap.createBitmap(binary, width, height, Bitmap.Config.ARGB_8888)
+    variants.add(grayBitmap)
+    variants.add(binaryBitmap)
+
+    // Bank cards are frequently photographed sideways. Run OCR on upright
+    // and quarter-turn variants instead of assuming the camera saved portrait orientation.
+    for (base in listOf(enlarged, grayBitmap, binaryBitmap)) {
+        for (degrees in listOf(90f, 270f)) {
+            val matrix = android.graphics.Matrix().apply { postRotate(degrees) }
+            variants.add(Bitmap.createBitmap(base, 0, 0, base.width, base.height, matrix, true))
+        }
+    }
     return variants.distinctBy { System.identityHashCode(it) }
 }
 
@@ -1386,7 +1397,7 @@ private fun VaultApp(activity: MainActivity) {
                         lateinit var runOcrPass: (Int) -> Unit
                         runOcrPass = { index ->
                             if (index >= variants.size) {
-                                val parsed = parseCardOcrText(recognizedTexts.joinToString("\\n"))
+                                val parsed = parseCardOcrText(recognizedTexts.joinToString("\n"))
                                 if (cardNumber.isBlank() && parsed.cardNumber.isNotBlank()) cardNumber = parsed.cardNumber
                                 if (expiry.isBlank() && parsed.expiry.isNotBlank()) expiry = parsed.expiry
                                 if (cvv2.isBlank() && parsed.cvv2.isNotBlank()) cvv2 = parsed.cvv2
@@ -1445,7 +1456,7 @@ private fun VaultApp(activity: MainActivity) {
             },
             text = {
                 Column(
-                    modifier = Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
+                    modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedTextField(title, { title = it }, label = { Text("عنوان؛ مثلاً بانک ملت") }, singleLine = true, modifier = Modifier.fillMaxWidth())
