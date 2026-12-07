@@ -762,7 +762,7 @@ private fun isValidIranianIban(raw: String): Boolean {
 
 private fun parseCardOcrText(rawText: String): CardOcrFields {
     val text = normalizeOcrDigits(rawText)
-    val panPattern = Regex("(?<!\\\\d)(?:\\\\d[\\\\s-]*){15}\\\\d(?!\\\\d)")
+    val panPattern = Regex("(?<!\\d)(?:\\d[\\s-]*){15}\\d(?!\\d)")
     val panCandidates = LinkedHashSet<String>()
     panPattern.findAll(text).forEach { match ->
         match.value.filter(Char::isDigit).takeIf { it.length == 16 }?.let(panCandidates::add)
@@ -781,28 +781,28 @@ private fun parseCardOcrText(rawText: String): CardOcrFields {
 
     // Iranian cards commonly print the Solar Hijri expiry as YYYY/MM (for example 1406/03),
     // while some cards use MM/YY. Accept both layouts without swapping their digits.
-    val expiry = Regex("(?<!\\\\d)(?:(?:13|14)\\\\d{2}\\\\s*[/.-]\\\\s*(?:0?[1-9]|1[0-2])|(?:0[1-9]|1[0-2])\\\\s*[/.-]\\\\s*\\\\d{2,4})(?!\\\\d)")
-        .find(text)?.value?.replace(Regex("\\\\s+"), "").orEmpty()
+    val expiry = Regex("(?<!\\d)(?:(?:13|14)\\d{2}\\s*[/.-]\\s*(?:0?[1-9]|1[0-2])|(?:0[1-9]|1[0-2])\\s*[/.-]\\s*\\d{2,4})(?!\\d)")
+        .find(text)?.value?.replace(Regex("\\s+"), "").orEmpty()
 
     // OCR may insert spaces between IBAN digits or confuse a few similar glyphs.
     // Only accept a full 26-character Iranian IBAN after its ISO checksum passes.
-    val ibanPattern = Regex("(?i)(?:IR|1R|LR)[\\\\s-]*(?:[0-9OQILSB|][\\\\s-]*){24}")
+    val ibanPattern = Regex("(?i)(?:IR|1R|LR)[\\s-]*(?:[0-9OQILSB|][\\s-]*){24}")
     val iban = ibanPattern.findAll(text)
         .map { normalizeIranianIban(it.value) }
         .firstOrNull { isValidIranianIban(it) }
         .orEmpty()
 
     val cvvPatterns = listOf(
-        Regex("(?i)C\\\\s*V\\\\s*V\\\\s*2?\\\\s*[:：#-]?\\\\s*([0-9]{3,4})"),
-        Regex("(?i)C\\\\s*V\\\\s*C\\\\s*[:：#-]?\\\\s*([0-9]{3,4})"),
-        Regex("(?i)(?:کد\\\\s*امنیتی|رمز\\\\s*کارت)\\\\s*[:：#-]?\\\\s*([0-9]{3,4})")
+        Regex("(?i)C\\s*V\\s*V\\s*2?\\s*[:：#-]?\\s*([0-9]{3,4})"),
+        Regex("(?i)C\\s*V\\s*C\\s*[:：#-]?\\s*([0-9]{3,4})"),
+        Regex("(?i)(?:کد\\s*امنیتی|رمز\\s*کارت)\\s*[:：#-]?\\s*([0-9]{3,4})")
     )
     val cvv = cvvPatterns.firstNotNullOfOrNull { it.find(text)?.groupValues?.getOrNull(1) }.orEmpty()
 
     // Holder names are normally printed as a separate uppercase Latin line on cards.
     // Support both an inline label and a name immediately following a holder/name label.
-    val holderLabel = Regex("(?i)(?:CARD\\\\s*HOLDER|CARDHOLDER|ACCOUNT\\\\s*HOLDER|CARD\\\\s*OWNER|HOLDER|NAME|صاحب\\\\s*حساب|نام\\\\s*(?:صاحب|دارنده)(?:\\\\s*(?:حساب|کارت))?)")
-    val inlineHolder = Regex("(?im)(?:CARD\\\\s*HOLDER|CARDHOLDER|ACCOUNT\\\\s*HOLDER|CARD\\\\s*OWNER|HOLDER|NAME)\\\\s*[:：#-]\\\\s*([A-Z][A-Z .'-]{3,40})")
+    val holderLabel = Regex("(?i)(?:CARD\\s*HOLDER|CARDHOLDER|ACCOUNT\\s*HOLDER|CARD\\s*OWNER|HOLDER|NAME|صاحب\\s*حساب|نام\\s*(?:صاحب|دارنده)(?:\\s*(?:حساب|کارت))?)")
+    val inlineHolder = Regex("(?im)(?:CARD\\s*HOLDER|CARDHOLDER|ACCOUNT\\s*HOLDER|CARD\\s*OWNER|HOLDER|NAME)\\s*[:：#-]\\s*([A-Z][A-Z .'-]{3,40})")
         .find(text)?.groupValues?.getOrNull(1)?.trim().orEmpty()
     val labelLineIndex = lines.indexOfFirst { holderLabel.containsMatchIn(it) }
     val nextLineHolder = if (labelLineIndex >= 0) lines.getOrNull(labelLineIndex + 1).orEmpty() else ""
@@ -810,7 +810,7 @@ private fun parseCardOcrText(rawText: String): CardOcrFields {
     val rejectedHolderWords = setOf("CARD", "HOLDER", "NAME", "DEBIT", "CREDIT", "BANK", "VALID", "THRU", "VISA", "MASTER", "ACCOUNT")
     val holder = holderCandidates.firstNotNullOfOrNull { candidate ->
         val cleaned = candidate.uppercase(Locale.ROOT).replace(Regex("[^A-Z .'-]"), " ").trim()
-        val words = cleaned.split(Regex("\\\\s+")).filter { it.isNotBlank() }
+        val words = cleaned.split(Regex("\\s+")).filter { it.isNotBlank() }
         cleaned.takeIf {
             it.matches(Regex("[A-Z][A-Z .'-]{3,40}")) &&
                 words.size >= 2 &&
