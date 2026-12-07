@@ -411,21 +411,44 @@ private fun buildExcelReport(entries: List<VaultEntry>): ByteArray {
  * No Google Play Services or network access is used.
  */
 private fun cropBankCardDocument(source: Bitmap): Bitmap? {
-    // Fully offline OpenCV pipeline. Do not fall back to saving the whole camera
-    // frame: a failed detection must never silently store a rug/table/background.
+    // Offline multi-pass card detector. Ambiguous detections are rejected and
+    // sent to the manual four-corner tool; a background is never auto-saved.
     if (!OpenCVLoader.initLocal()) return null
 
     val input = Mat()
     val gray = Mat()
     val blurred = Mat()
     val edges = Mat()
-    val adaptive = Mat()
-    val otsu = Mat()
-    val otsuInverse = Mat()
-    val adaptiveInverse = Mat()
+    val masks = ArrayList<Mat>()
     var perspective: Mat? = null
     var bestCorners: Array<Point>? = null
     var bestScore = 0.0
+
+    fun edgeSupport(points: Array<Point>): Double {
+        var supported = 0
+        var samples = 0
+        for (i in 0..3) {
+            val a = points[i]
+            val b = points[(i + 1) % 4]
+            for (step in 1..36) {
+                val t = step / 37.0
+                val x = (a.x + (b.x - a.x) * t).toInt()
+                val y = (a.y + (b.y - a.y) * t).toInt()
+                var found = false
+                for (dy in -2..2) for (dx in -2..2) {
+                    val px = x + dx
+                    val py = y + dy
+                    if (px in 0 until edges.cols() && py in 0 until edges.rows()) {
+                        val value = edges.get(py, px)?.firstOrNull()?.toInt()?.and(0xff) ?: 0
+                        if (value > 0) found = true
+                    }
+                }
+                if (found) supported++
+                samples++
+            }
+        }
+        return if (samples == 0) 0.0 else supported.toDouble() / samples
+    }
 
     try {
         Utils.bitmapToMat(source, input)
@@ -433,28 +456,36 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
         Imgproc.cvtColor(input, gray, Imgproc.COLOR_RGBA2GRAY)
         Imgproc.GaussianBlur(gray, blurred, Size(5.0, 5.0), 0.0)
 
-        // Multi-pass edge extraction handles low contrast, mild glare and textured
-        // surfaces better than a single Canny threshold.
-        Imgproc.Canny(blurred, edges, 22.0, 80.0)
-        val closeKernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0))
-        Imgproc.morphologyEx(edges, edges, Imgproc.MORPH_CLOSE, closeKernel)
-        Imgproc.dilate(edges, edges, closeKernel)
-        closeKernel.release()
-        Imgproc.adaptiveThreshold(
-            blurred, adaptive, 255.0, Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
-            Imgproc.THRESH_BINARY, 35, 7.0
-        )
-        // Additional global-threshold passes are important for matte cards on
-        // textured backgrounds; the inverse masks catch dark cards on bright tables.
+        // Keep edge evidence separate from segmentation masks. A candidate must
+        // have actual image-edge support along its sides, not just a rug pattern.
+        Imgproc.Canny(blurred, edges, 28.0, 92.0)
+        val edgeKernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(3.0, 3.0))
+        val closedEdges = edges.clone()
+        Imgproc.morphologyEx(closedEdges, closedEdges, Imgproc.MORPH_CLOSE, edgeKernel)
+        masks.add(closedEdges)
+        edgeKernel.release()
+
+        for (block in intArrayOf(25, 41)) {
+            val adaptive = Mat()
+            Imgproc.adaptiveThreshold(
+                blurred, adaptive, 255.0, Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
+                Imgproc.THRESH_BINARY, block, 7.0
+            )
+            masks.add(adaptive)
+            val inverse = Mat()
+            Imgproc.bitwise_not(adaptive, inverse)
+            masks.add(inverse)
+        }
+        val otsu = Mat()
         Imgproc.threshold(blurred, otsu, 0.0, 255.0, Imgproc.THRESH_BINARY or Imgproc.THRESH_OTSU)
-        Imgproc.threshold(blurred, otsuInverse, 0.0, 255.0, Imgproc.THRESH_BINARY_INV or Imgproc.THRESH_OTSU)
-        Imgproc.threshold(adaptive, adaptiveInverse, 0.0, 255.0, Imgproc.THRESH_BINARY_INV)
+        masks.add(otsu)
+        val otsuInverse = Mat()
+        Imgproc.bitwise_not(otsu, otsuInverse)
+        masks.add(otsuInverse)
 
         val imageArea = input.cols().toDouble() * input.rows().toDouble()
-        // Camera apps often return compressed/resized images. Accept smaller
-        // contours, then validate them by bank-card geometry and fill ratio.
         val minArea = imageArea * 0.004
-        val maxArea = imageArea * 0.88
+        val maxArea = imageArea * 0.78
 
         fun consider(points: Array<Point>, contourArea: Double, rectArea: Double) {
             if (points.size != 4 || rectArea <= 0.0) return
@@ -472,53 +503,73 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
             val height = (h1 + h2) / 2.0
             val shortSide = minOf(width, height)
             val longSide = maxOf(width, height)
-            if (shortSide < 38.0) return
+            if (shortSide < 42.0) return
 
-            // ID-1 bank-card geometry. A wider tolerance accommodates strong
-            // perspective, portrait camera orientation and rounded card corners.
+            // A bank card is ID-1. A little tolerance is retained for perspective,
+            // but document-like and carpet-like quadrilaterals are strongly penalized.
             val ratio = longSide / shortSide
-            // Reject narrow fragments: a clipped half-card often looks like a
-            // plausible rectangle, but its aspect ratio is far from ISO/IEC 7810 ID-1.
-            // Keep the accepted geometry close to the ISO ID-1 bank-card ratio.
-            // Broad document ratios allowed rug patterns and unrelated rectangles through.
-            if (ratio !in 1.35..1.90) return
+            if (ratio !in 1.38..1.82) return
+
             val areaFraction = contourArea / imageArea
-            // Reject the camera frame / photo boundary. Some camera providers
-            // return a full-frame contour whose ratio resembles a bank card;
-            // accepting it stores the carpet/background as if it were the card.
+            if (areaFraction !in 0.007..0.68) return
+            val rectangularity = (contourArea / rectArea).coerceIn(0.0, 1.0)
+            if (rectangularity < 0.56) return
+
+            val widthBalance = minOf(w1, w2) / maxOf(w1, w2).coerceAtLeast(1.0)
+            val heightBalance = minOf(h1, h2) / maxOf(h1, h2).coerceAtLeast(1.0)
+            if (widthBalance < 0.38 || heightBalance < 0.38) return
+
+            // Reject candidates touching the photo boundary; these are commonly
+            // the camera frame or a large background region.
             val minX = points.minOf { it.x }
             val maxX = points.maxOf { it.x }
             val minY = points.minOf { it.y }
             val maxY = points.maxOf { it.y }
-            val borderX = input.cols() * 0.018
-            val borderY = input.rows() * 0.018
+            val borderX = input.cols() * 0.012
+            val borderY = input.rows() * 0.012
             if (minX <= borderX || minY <= borderY ||
                 maxX >= input.cols() - borderX || maxY >= input.rows() - borderY) return
-            // A real card should occupy a distinct region, not almost the entire
-            // photograph. Large ambiguous candidates go to manual corner review.
-            if (areaFraction !in 0.006..0.72) return
-            val rectangularity = (contourArea / rectArea).coerceIn(0.0, 1.0)
-            if (rectangularity < 0.48) return
 
-            // Check that opposite sides are reasonably consistent. This prevents
-            // a partial edge or an unrelated object from winning the contour score.
-            val widthBalance = minOf(w1, w2) / maxOf(w1, w2).coerceAtLeast(1.0)
-            val heightBalance = minOf(h1, h2) / maxOf(h1, h2).coerceAtLeast(1.0)
-            if (widthBalance < 0.30 || heightBalance < 0.30) return
+            // All four corners should be reasonably close to right angles.
+            var angleError = 0.0
+            for (i in 0..3) {
+                val p = ordered[i]
+                val prev = ordered[(i + 3) % 4]
+                val next = ordered[(i + 1) % 4]
+                val ax = prev.x - p.x
+                val ay = prev.y - p.y
+                val bx = next.x - p.x
+                val by = next.y - p.y
+                val denom = kotlin.math.hypot(ax, ay) * kotlin.math.hypot(bx, by)
+                if (denom <= 0.0) return
+                val cosine = ((ax * bx + ay * by) / denom).coerceIn(-1.0, 1.0)
+                val angle = Math.toDegrees(kotlin.math.acos(cosine))
+                if (angle !in 48.0..132.0) return
+                angleError += kotlin.math.abs(90.0 - angle) / 90.0
+            }
+            val angleQuality = (1.0 - angleError / 4.0).coerceIn(0.0, 1.0)
+            val edgeQuality = edgeSupport(ordered)
+            // Edge evidence is a key discriminator on patterned fabric: candidates
+            // without a visible continuous card boundary cannot win automatically.
+            if (edgeQuality < 0.075) return
 
-            val ratioQuality = kotlin.math.exp(-6.0 * kotlin.math.abs(kotlin.math.ln(ratio / 1.586)))
-            val sizeQuality = kotlin.math.sqrt(areaFraction.coerceIn(0.0, 1.0))
-            val shapeQuality = (0.35 + 0.65 * rectangularity) *
-                kotlin.math.sqrt(widthBalance * heightBalance)
-            // Favor complete card-shaped contours; do not choose small fragments.
-            val score = ratioQuality * shapeQuality * sizeQuality
+            val ratioQuality = kotlin.math.exp(-8.0 * kotlin.math.abs(kotlin.math.ln(ratio / 1.586)))
+            val balanceQuality = kotlin.math.sqrt(widthBalance * heightBalance)
+            val areaQuality = kotlin.math.pow(areaFraction.coerceIn(0.0, 1.0), 0.22)
+            val score = ratioQuality *
+                kotlin.math.sqrt(rectangularity) *
+                balanceQuality *
+                angleQuality *
+                (0.35 + 0.65 * edgeQuality) *
+                areaQuality
+
             if (score > bestScore) {
                 bestScore = score
                 bestCorners = ordered
             }
         }
 
-        for (mask in listOf(edges, adaptive, adaptiveInverse, otsu, otsuInverse)) {
+        for (mask in masks) {
             val working = mask.clone()
             val hierarchy = Mat()
             val contours = ArrayList<MatOfPoint>()
@@ -531,46 +582,37 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
                 if (area in minArea..maxArea) {
                     val curve = MatOfPoint2f(*contour.toArray())
                     val perimeter = Imgproc.arcLength(curve, true)
-                    // First try true perspective corners. Several tolerances are
-                    // needed for cards with rounded corners or interrupted edges.
-                    for (epsilon in doubleArrayOf(0.010, 0.016, 0.024, 0.034, 0.046)) {
+                    for (epsilon in doubleArrayOf(0.012, 0.020, 0.030, 0.042)) {
                         val approx = MatOfPoint2f()
                         Imgproc.approxPolyDP(curve, approx, epsilon * perimeter, true)
                         if (approx.total() == 4L) {
-                            val pts = approx.toArray()
                             val rect = Imgproc.minAreaRect(curve)
-                            val rectArea = rect.size.width * rect.size.height
-                            consider(pts, area, rectArea)
+                            consider(approx.toArray(), area, rect.size.width * rect.size.height)
                         }
                         approx.release()
                     }
-
-                    // Fallback: a rotated rectangle recovers card outlines whose
-                    // edges are partly hidden by glare or texture. It is accepted
-                    // only after strict aspect/area/fill checks above.
                     val rotated = Imgproc.minAreaRect(curve)
                     val boxPoints = Array(4) { Point() }
                     rotated.points(boxPoints)
-                    val rectArea = rotated.size.width * rotated.size.height
-                    consider(boxPoints, area, rectArea)
+                    consider(boxPoints, area, rotated.size.width * rotated.size.height)
                     curve.release()
                 }
                 contour.release()
             }
         }
 
+        // Low-confidence quadrilaterals are not auto-cropped. The caller opens
+        // ManualCardCropDialog instead of saving a likely background rectangle.
         val corners = bestCorners ?: return null
-        if (bestScore < 0.006) return null
+        if (bestScore < 0.012) return null
         var ordered = corners
         val top = (distance(ordered[0], ordered[1]) + distance(ordered[3], ordered[2])) / 2.0
         val side = (distance(ordered[0], ordered[3]) + distance(ordered[1], ordered[2])) / 2.0
         if (top < side) ordered = arrayOf(ordered[3], ordered[0], ordered[1], ordered[2])
 
         val cardWidth = (distance(ordered[0], ordered[1]) + distance(ordered[3], ordered[2])) / 2.0
-        val cardHeight = (distance(ordered[0], ordered[3]) + distance(ordered[1], ordered[2])) / 2.0
-        if (cardWidth < 100.0 || cardHeight < 60.0) return null
-
-        val outputWidth = cardWidth.toInt().coerceIn(700, 2000)
+        if (cardWidth < 100.0) return null
+        val outputWidth = cardWidth.toInt().coerceIn(900, 2200)
         val outputHeight = (outputWidth / 1.586).toInt()
         val src = MatOfPoint2f(*ordered)
         val dst = MatOfPoint2f(
@@ -598,10 +640,7 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
         gray.release()
         blurred.release()
         edges.release()
-        adaptive.release()
-        otsu.release()
-        otsuInverse.release()
-        adaptiveInverse.release()
+        masks.forEach { it.release() }
     }
 }
 
