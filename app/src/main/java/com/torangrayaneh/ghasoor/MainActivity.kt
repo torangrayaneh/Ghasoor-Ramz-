@@ -647,12 +647,56 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
     }
 }
 
+/**
+ * Orders a detected card quadrilateral in a stable landscape orientation.
+ * Do not use x+y to pick the first corner: with a small camera roll that
+ * heuristic can jump to a different corner and rotate the saved card.
+ */
 private fun orderDocumentCorners(points: Array<Point>): Array<Point> {
+    require(points.size == 4)
     val centerX = points.map { it.x }.average()
     val centerY = points.map { it.y }.average()
-    val sorted = points.sortedBy { kotlin.math.atan2(it.y - centerY, it.x - centerX) }
-    val start = sorted.indices.minBy { sorted[it].x + sorted[it].y }
-    return Array(4) { sorted[(start + it) % 4] }
+    val cyclic = points.sortedBy { kotlin.math.atan2(it.y - centerY, it.x - centerX) }
+
+    // The two opposite long edges are the card's width. Select the pair by
+    // summed length so perspective distortion does not swap width and height.
+    val lengths = DoubleArray(4) { i -> distance(cyclic[i], cyclic[(i + 1) % 4]) }
+    val longPairStart = if (lengths[0] + lengths[2] >= lengths[1] + lengths[3]) 0 else 1
+    val a = cyclic[longPairStart]
+    val b = cyclic[(longPairStart + 1) % 4]
+    val c = cyclic[(longPairStart + 2) % 4]
+    val d = cyclic[(longPairStart + 3) % 4]
+
+    // Choose the upper of the two long edges in the captured frame. This is
+    // stable for the small left/right camera movements seen during card capture.
+    val firstIsTop = (a.y + b.y) <= (c.y + d.y)
+    val edgeTopA = if (firstIsTop) a else c
+    val edgeTopB = if (firstIsTop) b else d
+    val lowerA = if (firstIsTop) c else a
+    val lowerB = if (firstIsTop) d else b
+
+    val topLeft: Point
+    val topRight: Point
+    if (edgeTopA.x <= edgeTopB.x) {
+        topLeft = edgeTopA
+        topRight = edgeTopB
+    } else {
+        topLeft = edgeTopB
+        topRight = edgeTopA
+    }
+
+    // Match the lower corners to the nearest upper corners, avoiding a
+    // diagonal correspondence when the phone is slightly tilted.
+    val bottomRight: Point
+    val bottomLeft: Point
+    if (distance(topRight, lowerA) <= distance(topRight, lowerB)) {
+        bottomRight = lowerA
+        bottomLeft = lowerB
+    } else {
+        bottomRight = lowerB
+        bottomLeft = lowerA
+    }
+    return arrayOf(topLeft, topRight, bottomRight, bottomLeft)
 }
 
 private fun distance(a: Point, b: Point): Double =
