@@ -511,16 +511,16 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
             // A bank card is ID-1. A little tolerance is retained for perspective,
             // but document-like and carpet-like quadrilaterals are strongly penalized.
             val ratio = longSide / shortSide
-            if (ratio !in 1.38..1.82) return
+            if (ratio !in 1.28..1.96) return
 
             val areaFraction = contourArea / imageArea
-            if (areaFraction !in 0.007..0.68) return
+            if (areaFraction !in 0.004..0.90) return
             val rectangularity = (contourArea / rectArea).coerceIn(0.0, 1.0)
-            if (rectangularity < 0.56) return
+            if (rectangularity < 0.42) return
 
             val widthBalance = minOf(w1, w2) / maxOf(w1, w2).coerceAtLeast(1.0)
             val heightBalance = minOf(h1, h2) / maxOf(h1, h2).coerceAtLeast(1.0)
-            if (widthBalance < 0.38 || heightBalance < 0.38) return
+            if (widthBalance < 0.25 || heightBalance < 0.25) return
 
             // Reject candidates touching the photo boundary; these are commonly
             // the camera frame or a large background region.
@@ -528,8 +528,8 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
             val maxX = points.maxOf { it.x }
             val minY = points.minOf { it.y }
             val maxY = points.maxOf { it.y }
-            val borderX = input.cols() * 0.012
-            val borderY = input.rows() * 0.012
+            val borderX = input.cols() * 0.002
+            val borderY = input.rows() * 0.002
             if (minX <= borderX || minY <= borderY ||
                 maxX >= input.cols() - borderX || maxY >= input.rows() - borderY) return
 
@@ -547,14 +547,14 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
                 if (denom <= 0.0) return
                 val cosine = ((ax * bx + ay * by) / denom).coerceIn(-1.0, 1.0)
                 val angle = Math.toDegrees(kotlin.math.acos(cosine))
-                if (angle !in 48.0..132.0) return
+                if (angle !in 40.0..140.0) return
                 angleError += kotlin.math.abs(90.0 - angle) / 90.0
             }
             val angleQuality = (1.0 - angleError / 4.0).coerceIn(0.0, 1.0)
             val edgeQuality = edgeSupport(ordered)
             // Edge evidence is a key discriminator on patterned fabric: candidates
             // without a visible continuous card boundary cannot win automatically.
-            if (edgeQuality < 0.075) return
+            if (edgeQuality < 0.018) return
 
             val ratioQuality = kotlin.math.exp(-8.0 * kotlin.math.abs(kotlin.math.ln(ratio / 1.586)))
             val balanceQuality = kotlin.math.sqrt(widthBalance * heightBalance)
@@ -607,7 +607,7 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
         // Low-confidence quadrilaterals are not auto-cropped. The caller opens
         // ManualCardCropDialog instead of saving a likely background rectangle.
         val corners = bestCorners ?: return null
-        if (bestScore < 0.012) return null
+        if (bestScore < 0.006) return null
         var ordered = corners
         val top = (distance(ordered[0], ordered[1]) + distance(ordered[3], ordered[2])) / 2.0
         val side = (distance(ordered[0], ordered[3]) + distance(ordered[1], ordered[2])) / 2.0
