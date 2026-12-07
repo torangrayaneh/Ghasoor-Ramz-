@@ -909,11 +909,11 @@ private fun parseCardOcrText(rawText: String): CardOcrFields {
         .orEmpty()
 
     val cvvPatterns = listOf(
-        Regex("(?i)C\\s*V\\s*V\\s*2?\\s*[:：#-]?\\s*([0-9]{3,4})"),
-        Regex("(?i)C\\s*V\\s*C\\s*[:：#-]?\\s*([0-9]{3,4})"),
-        Regex("(?i)(?:کد\\s*امنیتی|رمز\\s*کارت)\\s*[:：#-]?\\s*([0-9]{3,4})")
+        Regex("(?i)C\\s*V\\s*V\\s*2?\\s*[:：#-]?\\s*([0-9](?:\\s*[0-9]){2,3})"),
+        Regex("(?i)C\\s*V\\s*C\\s*[:：#-]?\\s*([0-9](?:\\s*[0-9]){2,3})"),
+        Regex("(?i)(?:کد\\s*امنیتی|رمز\\s*کارت)\\s*[:：#-]?\\s*([0-9](?:\\s*[0-9]){2,3})")
     )
-    val cvv = cvvPatterns.firstNotNullOfOrNull { it.find(text)?.groupValues?.getOrNull(1) }.orEmpty()
+    val cvv = cvvPatterns.firstNotNullOfOrNull { it.find(text)?.groupValues?.getOrNull(1)?.filter(Char::isDigit) }.orEmpty()
 
     // Holder names are normally printed as a separate uppercase Latin line on cards.
     // Support both an inline label and a name immediately following a holder/name label.
@@ -986,9 +986,9 @@ private fun extractBackCvvCandidate(raw: String): String {
     val normalized = normalizeOcrDigits(raw)
     // Prefer a labelled value (CVV2/CVC) even when OCR leaves it on the same line
     // as the signature label or inserts spaces between the Latin characters.
-    val labelled = Regex("(?i)C\\s*V\\s*V\\s*2?[^0-9]{0,12}([0-9]{3,4})|C\\s*V\\s*C[^0-9]{0,12}([0-9]{3,4})|(?:کد\\s*امنیتی|رمز\\s*کارت)[^0-9]{0,12}([0-9]{3,4})")
+    val labelled = Regex("(?i)C\\s*V\\s*V\\s*2?[^0-9]{0,12}([0-9](?:\\s*[0-9]){2,3})|C\\s*V\\s*C[^0-9]{0,12}([0-9](?:\\s*[0-9]){2,3})|(?:کد\\s*امنیتی|رمز\\s*کارت)[^0-9]{0,12}([0-9](?:\\s*[0-9]){2,3})")
         .find(normalized)
-    if (labelled != null) return labelled.groupValues.drop(1).firstOrNull { it.isNotBlank() }.orEmpty()
+    if (labelled != null) return labelled.groupValues.drop(1).firstOrNull { it.isNotBlank() }?.filter(Char::isDigit).orEmpty()
     val candidates = normalized.lines().map { it.trim() }
         .filter { it.matches(Regex("[0-9]{3,4}")) }.distinct()
     return candidates.singleOrNull().orEmpty()
