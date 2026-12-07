@@ -473,14 +473,14 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
             )
             masks.add(adaptive)
             val inverse = Mat()
-            Imgproc.bitwise_not(adaptive, inverse)
+            Core.bitwise_not(adaptive, inverse)
             masks.add(inverse)
         }
         val otsu = Mat()
         Imgproc.threshold(blurred, otsu, 0.0, 255.0, Imgproc.THRESH_BINARY or Imgproc.THRESH_OTSU)
         masks.add(otsu)
         val otsuInverse = Mat()
-        Imgproc.bitwise_not(otsu, otsuInverse)
+        Core.bitwise_not(otsu, otsuInverse)
         masks.add(otsuInverse)
 
         val imageArea = input.cols().toDouble() * input.rows().toDouble()
