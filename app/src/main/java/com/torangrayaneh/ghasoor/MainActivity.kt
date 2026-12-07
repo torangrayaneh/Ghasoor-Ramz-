@@ -1613,10 +1613,18 @@ private fun VaultApp(activity: MainActivity) {
                             }
                         }
                         OutlinedTextField(bankName, { bankName = it }, label = { Text("نام بانک (قابل ویرایش)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(cardHolder, { cardHolder = it }, label = { Text("نام صاحب کارت") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(cardHolder, { cardHolder = it }, label = { Text("نام صاحب کارت") }, placeholder = { Text("نام و نام خانوادگی درج‌شده روی کارت") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Text("به‌دلیل تنوع فونت و کیفیت چاپ کارت‌ها، نام صاحب کارت را پس از اسکن بررسی و در صورت نیاز اصلاح کنید.", color = Muted, style = MaterialTheme.typography.labelSmall)
                         OutlinedTextField(expiry, { expiry = normalizeDigits(it).take(7) }, label = { Text("تاریخ انقضا (ماه/سال)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(cvv2, { cvv2 = normalizeDigits(it).filter { c -> c.isDigit() }.take(4) }, label = { Text("CVV2") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(iban, { iban = normalizeDigits(it).uppercase().filter { c -> c.isLetterOrDigit() }.take(26) }, label = { Text("شماره شبا (IR...)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(iban, { iban = normalizeIranianIban(it).take(26) }, label = { Text("شماره شبا (IR...)") }, singleLine = true, isError = iban.isNotBlank() && !isValidIranianIban(iban), modifier = Modifier.fillMaxWidth())
+                        if (iban.isNotBlank()) {
+                            Text(
+                                if (isValidIranianIban(iban)) "شماره شبا معتبر است" else "شماره شبا ناقص یا دارای رقم کنترلی نامعتبر است",
+                                color = if (isValidIranianIban(iban)) Gold else MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
                     } else {
                         OutlinedTextField(username, { username = it }, label = { Text("نام کاربری / شناسه") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(secret, { secret = it }, label = { Text("رمز یا اطلاعات محرمانه") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
