@@ -555,7 +555,7 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
 
             val ratioQuality = kotlin.math.exp(-8.0 * kotlin.math.abs(kotlin.math.ln(ratio / 1.586)))
             val balanceQuality = kotlin.math.sqrt(widthBalance * heightBalance)
-            val areaQuality = kotlin.math.pow(areaFraction.coerceIn(0.0, 1.0), 0.22)
+            val areaQuality = Math.pow(areaFraction.coerceIn(0.0, 1.0), 0.22)
             val score = ratioQuality *
                 kotlin.math.sqrt(rectangularity) *
                 balanceQuality *
