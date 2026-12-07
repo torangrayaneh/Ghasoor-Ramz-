@@ -582,10 +582,12 @@ private fun cropBankCardDocument(source: Bitmap): Bitmap? {
  * Unlabelled 3-4 digit sequences are deliberately ignored to avoid false fills.
  */
 private fun recognizeCardBackCvv(bitmap: Bitmap, onResult: (String) -> Unit) {
+    // Keep an immutable copy alive until ML Kit finishes processing.
+    val safeBitmap = bitmap.copy(Bitmap.Config.ARGB_8888, false)
     val recognizer = com.google.mlkit.vision.text.TextRecognition.getClient(
         com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS
     )
-    val image = com.google.mlkit.vision.common.InputImage.fromBitmap(bitmap, 0)
+    val image = com.google.mlkit.vision.common.InputImage.fromBitmap(safeBitmap, 0)
     recognizer.process(image)
         .addOnSuccessListener { result ->
             val normalized = result.text
@@ -599,7 +601,7 @@ private fun recognizeCardBackCvv(bitmap: Bitmap, onResult: (String) -> Unit) {
             onResult(match?.groupValues?.getOrNull(1).orEmpty())
         }
         .addOnFailureListener { onResult("") }
-        .addOnCompleteListener { recognizer.close() }
+        .addOnCompleteListener { recognizer.close(); safeBitmap.recycle() }
 }
 
 private fun orderDocumentCorners(points: Array<Point>): Array<Point> {
@@ -1216,8 +1218,15 @@ private fun VaultApp(activity: MainActivity) {
                 if (result != null) {
                     val bytes = ByteArrayOutputStream()
                     result.compress(Bitmap.CompressFormat.JPEG, 94, bytes)
-                    latestCardPhoto = Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
-                    cameraErrorMessage = "برش دستی کارت با موفقیت انجام شد."
+                    val encoded = Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+                    if (pendingBackSideScan) {
+                        latestCardBackPhoto = encoded
+                        recognizeCardBackCvv(result) { candidate -> if (candidate.isNotBlank()) cardScanText = candidate }
+                        cameraErrorMessage = "تصویر پشت کارت ثبت شد؛ CVV2 را بررسی کنید."
+                    } else {
+                        latestCardPhoto = encoded
+                        cameraErrorMessage = "برش دستی کارت با موفقیت انجام شد."
+                    }
                     result.recycle()
                 } else {
                     cameraErrorMessage = "برش انجام نشد؛ چهار گوشه را دوباره تنظیم کنید."
@@ -1238,18 +1247,18 @@ private fun VaultApp(activity: MainActivity) {
         var cardBackPhoto by remember { mutableStateOf(editing?.cardBackPhoto ?: "") }
         var cardCvv2 by remember { mutableStateOf(editing?.cardCvv2 ?: "") }
         LaunchedEffect(latestCardBackPhoto) {
-        latestCardBackPhoto?.let {
-            cardBackPhoto = it
-            latestCardBackPhoto = null
+            latestCardBackPhoto?.let {
+                cardBackPhoto = it
+                latestCardBackPhoto = null
+            }
         }
-    }
-    LaunchedEffect(cardScanText) {
-        if (cardScanText.isNotBlank()) {
-            cardCvv2 = cardScanText
-            cardScanText = ""
+        LaunchedEffect(cardScanText) {
+            if (cardScanText.isNotBlank()) {
+                cardCvv2 = cardScanText
+                cardScanText = ""
+            }
         }
-    }
-    LaunchedEffect(latestCardPhoto) {
+        LaunchedEffect(latestCardPhoto) {
             latestCardPhoto?.let {
                 cardPhoto = it
                 latestCardPhoto = null
@@ -1302,6 +1311,10 @@ private fun VaultApp(activity: MainActivity) {
                         OutlinedTextField(cardCvv2, { cardCvv2 = it.filter(Char::isDigit).take(4) }, label = { Text("CVV2") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         if (cardBackPhoto.isNotBlank()) {
                             Text("تصویر پشت کارت ثبت شده است.", color = Gold, style = MaterialTheme.typography.bodySmall)
+                            val backBytes = remember(cardBackPhoto) { Base64.decode(cardBackPhoto, Base64.NO_WRAP) }
+                            val backBitmap = remember(cardBackPhoto) { BitmapFactory.decodeByteArray(backBytes, 0, backBytes.size)?.asImageBitmap() }
+                            if (backBitmap != null) Image(bitmap = backBitmap, contentDescription = "پیش‌نمایش پشت کارت بانکی",
+                                modifier = Modifier.fillMaxWidth().height(100.dp), contentScale = ContentScale.Fit)
                             TextButton(onClick = { cardBackPhoto = "" }) { Text("حذف تصویر پشت کارت") }
                         }
                         if (cameraErrorMessage.isNotBlank()) Text(cameraErrorMessage, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
