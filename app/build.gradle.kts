@@ -14,6 +14,8 @@ android {
         targetSdk = 35
         versionCode = 9
         versionName = "1.8"
+        // The target Poco handset uses ARM; omit emulator-only x86 binaries to keep the APK compact.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     // Release APKs must always use the same private keystore.
