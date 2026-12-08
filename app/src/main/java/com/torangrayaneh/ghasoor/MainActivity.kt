@@ -1082,6 +1082,8 @@ private enum class VaultTab(val title: String) {
 @Composable
 private fun VaultApp(activity: MainActivity) {
     val store = remember { VaultStore(activity) }
+    val licenseManager = remember { LicenseManager(activity) }
+    var licenseActive by remember { mutableStateOf(licenseManager.isLicensed()) }
     var hasMaster by remember { mutableStateOf(store.hasMaster()) }
     var unlocked by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
@@ -1247,7 +1249,9 @@ private fun VaultApp(activity: MainActivity) {
         cameraErrorMessage = "اسکن آفلاین کارت فعال شد؛ تصویر روی گوشی پردازش می‌شود."
         launchLegacyCamera()
     }
-    if (!unlocked) {
+    if (!licenseActive) {
+        LicenseActivationScreen(licenseManager = licenseManager, onActivated = { licenseActive = true })
+    } else if (!unlocked) {
         Box(Modifier.fillMaxSize().background(Navy).padding(24.dp), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Surface(shape = RoundedCornerShape(28.dp), color = Panel, modifier = Modifier.size(104.dp)) {
