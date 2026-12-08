@@ -89,6 +89,7 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.googlecode.tesseract.android.TessBaseAPI
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import androidx.compose.ui.res.painterResource
@@ -1661,6 +1662,10 @@ private fun VaultApp(activity: MainActivity) {
 
     if (showAdd) {
         var title by remember { mutableStateOf(editing?.title ?: "") }
+        val serviceContext = LocalContext.current
+        var discoveredServices by remember { mutableStateOf(loadDiscoveredServices(serviceContext)) }
+        val serviceScope = rememberCoroutineScope()
+        var isDiscoveringService by remember { mutableStateOf(false) }
         val commonServices = listOf("Instagram", "Gmail", "Yahoo", "Outlook / Hotmail", "Telegram", "WhatsApp", "YouTube", "Facebook", "X (Twitter)", "Netflix", "Microsoft", "Apple iCloud", "GitHub", "LinkedIn", "TikTok", "Discord", "سایر موارد")
         var selectedService by remember {
             mutableStateOf(
@@ -1877,7 +1882,7 @@ private fun VaultApp(activity: MainActivity) {
                                 onDismissRequest = { serviceExpanded = false },
                                 modifier = Modifier.fillMaxWidth(0.82f).heightIn(max = 360.dp)
                             ) {
-                                commonServices.forEach { service ->
+                                (commonServices.filterNot { it == "سایر موارد" } + discoveredServices.map { it.name } + "سایر موارد").forEach { service ->
                                     val brand = detectServiceBrand(service)
                                     DropdownMenuItem(
                                         text = {
@@ -1902,7 +1907,8 @@ private fun VaultApp(activity: MainActivity) {
                                             serviceExpanded = false
                                             if (service != "سایر موارد") {
                                                 title = service
-                                                val suggestedSite = when (service) {
+                                                val catalogSite = discoveredServices.firstOrNull { it.name.equals(service, true) }?.website
+                                                val suggestedSite = catalogSite ?: when (service) {
                                                     "Instagram" -> "https://www.instagram.com"
                                                     "Gmail" -> "https://mail.google.com"
                                                     "Yahoo" -> "https://mail.yahoo.com"
@@ -1934,9 +1940,48 @@ private fun VaultApp(activity: MainActivity) {
                         if (selectedService == "سایر موارد") {
                             OutlinedTextField(
                                 title, { title = it },
-                                label = { Text("نام سرویس یا وب‌سایت دلخواه") },
-                                placeholder = { Text("مثلاً سامانه سازمانی یا سایت شخصی") },
+                                label = { Text("نام اپلیکیشن یا وب‌سایت دلخواه") },
+                                placeholder = { Text("مثلاً Trust Wallet") },
                                 singleLine = true, modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    if (title.isBlank()) {
+                                        Toast.makeText(activity, "ابتدا نام اپلیکیشن را وارد کنید.", Toast.LENGTH_SHORT).show()
+                                    } else if (!isDiscoveringService) {
+                                        isDiscoveringService = true
+                                        serviceScope.launch {
+                                            val found = discoverServiceWebsite(title.trim())
+                                            isDiscoveringService = false
+                                            if (found != null) {
+                                                val item = DiscoveredService(title.trim(), found)
+                                                saveDiscoveredService(serviceContext, item)
+                                                discoveredServices = loadDiscoveredServices(serviceContext)
+                                                website = found
+                                                selectedService = item.name
+                                                Toast.makeText(activity, "سایت پیشنهادی پیدا شد: $found\nآدرس را بررسی کنید.", Toast.LENGTH_LONG).show()
+                                            } else {
+                                                Toast.makeText(activity, "سایت معتبری پیدا نشد. آدرس را دستی وارد کنید.", Toast.LENGTH_LONG).show()
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = !isDiscoveringService,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (isDiscoveringService) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("در حال جستجوی سایت و لوگو...")
+                                } else {
+                                    Icon(Icons.Filled.Search, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("یافتن خودکار آدرس سایت و لوگو")
+                                }
+                            }
+                            Text(
+                                "پس از پیدا شدن سایت، لوگوی همان دامنه نمایش داده می‌شود و سرویس به فهرست انتخاب‌ها اضافه خواهد شد. قبل از ذخیره رمز، آدرس پیشنهادی را بررسی کنید.",
+                                color = Muted, style = MaterialTheme.typography.bodySmall
                             )
                         }
                     }
