@@ -397,7 +397,7 @@ private fun buildHtmlReport(entries: List<VaultEntry>): ByteArray {
     fun field(label: String, value: String, secret: Boolean = false): String {
         if (value.isBlank()) return ""
         val cls = if (secret) "value secret" else "value"
-        return """<div class="field"><span class="label">§{xmlEscape(label)}</span><span class="$cls" dir="auto">§{xmlEscape(value)}</span></div>"""
+        return """<div class="field"><span class="label">${xmlEscape(label)}</span><span class="$cls" dir="auto">${xmlEscape(value)}</span></div>"""
     }
     val cards = entries.joinToString("") { e ->
         val bank = e.category == "بانک و کارت بانکی"
@@ -412,7 +412,7 @@ private fun buildHtmlReport(entries: List<VaultEntry>): ByteArray {
             field("نام کاربری / شناسه", e.username), field("رمز عبور", e.secret, true), field("وب‌سایت", e.website)
         ).joinToString("")
         val extra = listOf(field("یادداشت", e.note), field("سوابق رمز", e.history.joinToString("، "))).joinToString("")
-        """<article class="entry"><header><div><small>§{xmlEscape(e.category)}</small><h2>§{xmlEscape(e.title)}</h2></div><small>§{xmlEscape(date(e.updatedAt))}</small></header><section>$values</section>§{if (extra.isNotBlank()) """<details><summary>یادداشت و سوابق</summary><section>$extra</section></details>""" else ""}</article>"""
+        """<article class="entry"><header><div><small>${xmlEscape(e.category)}</small><h2>${xmlEscape(e.title)}</h2></div><small>${xmlEscape(date(e.updatedAt))}</small></header><section>$values</section>${if (extra.isNotBlank()) "<details><summary>یادداشت و سوابق</summary><section>$extra</section></details>" else ""}</article>"""
     }
     val html = """<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>گزارش گاوصندوق رمز من</title>
 <style>
@@ -426,9 +426,9 @@ header{display:flex;justify-content:space-between;gap:12px;border-bottom:1px sol
 details{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}summary{cursor:pointer;font-weight:bold}footer{text-align:center;color:var(--muted);padding:18px}
 @media(max-width:600px){body{padding:12px}.hero{padding:18px}.entry{padding:13px}header{display:block}section{grid-template-columns:1fr}}
 @media print{body{background:#fff;color:#111;padding:0}.hero,.entry{background:#fff;color:#111;border-color:#aaa}.field{background:#f7f7f7;border-color:#ddd}.value,.secret,h2{color:#111}.label{color:#555}}
-</style></head><body><main><div class="hero"><h1>گزارش گاوصندوق رمز من</h1><p class="meta">تاریخ تهیه: §{xmlEscape(date(System.currentTimeMillis()))} | تعداد موارد: §{entries.size}</p></div>
+</style></head><body><main><div class="hero"><h1>گزارش گاوصندوق رمز من</h1><p class="meta">تاریخ تهیه: ${xmlEscape(date(System.currentTimeMillis()))} | تعداد موارد: ${entries.size}</p></div>
 <div class="warning">این فایل شامل رمزها و اطلاعات محرمانه است و رمزگذاری نشده؛ فقط در محل امن نگهداری کنید و برای دیگران ارسال نکنید.</div>
-§{cards.ifBlank { """<article class="entry">موردی برای نمایش ثبت نشده است.</article>""" }}<footer>گزارش تولیدشده توسط گاوصندوق رمز من</footer></main></body></html>"""
+${cards.ifBlank { "<article class=\"entry\">موردی برای نمایش ثبت نشده است.</article>" }}<footer>گزارش تولیدشده توسط گاوصندوق رمز من</footer></main></body></html>"""
     return ("\uFEFF$html").toByteArray(Charsets.UTF_8)
 }
 
@@ -439,11 +439,11 @@ private fun buildExcelReport(entries: List<VaultEntry>): ByteArray {
     }
     val sheetRows = rows.mapIndexed { ri, row ->
         val cells = row.mapIndexed { ci, value ->
-            val ref = "§{('A'.code + ci).toChar()}§{ri + 1}"
+            val ref = "${('A'.code + ci).toChar()}${ri + 1}"
             val safe = xmlEscape(if (ri == 0) value else safeSpreadsheetText(value))
             """<c r="$ref" t="inlineStr"><is><t xml:space="preserve">$safe</t></is></c>"""
         }.joinToString("")
-        """<row r="§{ri + 1}">$cells</row>"""
+        """<row r="${ri + 1}">$cells</row>"""
     }.joinToString("")
     val sheet = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView showGridLines="0"/></sheetViews><sheetData>$sheetRows</sheetData></worksheet>"""
     val workbook = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="گزارش گاوصندوق" sheetId="1" r:id="rId1"/></sheets></workbook>"""
