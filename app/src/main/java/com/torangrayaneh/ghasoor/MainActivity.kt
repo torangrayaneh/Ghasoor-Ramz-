@@ -1916,7 +1916,7 @@ private fun VaultApp(activity: MainActivity) {
             confirmButton = {
                 TextButton(onClick = {
                     val isBankCard = category == "بانک و کارت بانکی"
-                    val hasBankData = cardNumber.isNotBlank() || cardPhoto.isNotBlank() || cardBackPhoto.isNotBlank() || cvv2.isNotBlank() || iban.isNotBlank() || expiry.isNotBlank()
+                    val hasBankData = cardNumber.isNotBlank() || cardPhoto.isNotBlank() || cardBackPhoto.isNotBlank() || cvv2.isNotBlank() || iban.isNotBlank() || expiry.isNotBlank() || cardPin1.isNotBlank() || cardPin2.isNotBlank() || mobileBankPassword.isNotBlank() || internetBankPassword.isNotBlank()
                     val resolvedBankName = bankName.ifBlank { detectIranBank(cardNumber)?.name.orEmpty() }
                     val resolvedTitle = title.ifBlank {
                         resolvedBankName.ifBlank { "کارت بانکی ${cardNumber.takeLast(4).ifBlank { "جدید" }}" }
