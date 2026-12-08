@@ -118,7 +118,8 @@ data class VaultEntry(
     val cardPin1: String = "",
     val cardPin2: String = "",
     val mobileBankPassword: String = "",
-    val internetBankPassword: String = ""
+    val internetBankPassword: String = "",
+    val website: String = ""
 )
 
 class MainActivity : FragmentActivity() {
@@ -241,7 +242,7 @@ private class VaultStore(private val activity: FragmentActivity) {
                 (0 until oldHistory.length()).map { oldHistory.getString(it) }, o.optString("cardPhoto", ""),
                 o.optString("cardNumber", o.optString("username", "")), o.optString("cardHolder", ""),
                 o.optString("cvv2", ""), o.optString("expiry", ""), o.optString("iban", ""), o.optString("bankName", ""), o.optString("cardBackPhoto", ""),
-                o.optString("cardPin1", ""), o.optString("cardPin2", ""), o.optString("mobileBankPassword", ""), o.optString("internetBankPassword", ""))
+                o.optString("cardPin1", ""), o.optString("cardPin2", ""), o.optString("mobileBankPassword", ""), o.optString("internetBankPassword", ""), o.optString("website", ""))
         }
     }
     fun save(entries: List<VaultEntry>) {
@@ -256,7 +257,7 @@ private class VaultStore(private val activity: FragmentActivity) {
                 .put("cardNumber", e.cardNumber).put("cardHolder", e.cardHolder).put("cvv2", e.cvv2)
                 .put("expiry", e.expiry).put("iban", e.iban).put("bankName", e.bankName).put("cardBackPhoto", e.cardBackPhoto)
                 .put("cardPin1", e.cardPin1).put("cardPin2", e.cardPin2)
-                .put("mobileBankPassword", e.mobileBankPassword).put("internetBankPassword", e.internetBankPassword))
+                .put("mobileBankPassword", e.mobileBankPassword).put("internetBankPassword", e.internetBankPassword).put("website", e.website))
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
@@ -275,7 +276,7 @@ private class VaultStore(private val activity: FragmentActivity) {
                 .put("cardNumber", e.cardNumber).put("cardHolder", e.cardHolder).put("cvv2", e.cvv2)
                 .put("expiry", e.expiry).put("iban", e.iban).put("bankName", e.bankName).put("cardBackPhoto", e.cardBackPhoto)
                 .put("cardPin1", e.cardPin1).put("cardPin2", e.cardPin2)
-                .put("mobileBankPassword", e.mobileBankPassword).put("internetBankPassword", e.internetBankPassword))
+                .put("mobileBankPassword", e.mobileBankPassword).put("internetBankPassword", e.internetBankPassword).put("website", e.website))
         }
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val portableKey = SecretKeySpec(derive(backupPassword, salt), "AES")
@@ -301,7 +302,7 @@ private class VaultStore(private val activity: FragmentActivity) {
                 (0 until oldHistory.length()).map { oldHistory.getString(it) }, o.optString("cardPhoto", ""),
                 o.optString("cardNumber", o.optString("username", "")), o.optString("cardHolder", ""),
                 o.optString("cvv2", ""), o.optString("expiry", ""), o.optString("iban", ""), o.optString("bankName", ""), o.optString("cardBackPhoto", ""),
-                o.optString("cardPin1", ""), o.optString("cardPin2", ""), o.optString("mobileBankPassword", ""), o.optString("internetBankPassword", ""))
+                o.optString("cardPin1", ""), o.optString("cardPin2", ""), o.optString("mobileBankPassword", ""), o.optString("internetBankPassword", ""), o.optString("website", ""))
         }    }
 
     /**
@@ -1666,6 +1667,7 @@ private fun VaultApp(activity: MainActivity) {
         var username by remember { mutableStateOf(editing?.username ?: "") }
         var secret by remember { mutableStateOf(editing?.secret ?: "") }
         var note by remember { mutableStateOf(editing?.note ?: "") }
+        var website by remember { mutableStateOf(editing?.website ?: "") }
         var cardPhoto by remember { mutableStateOf(editing?.cardPhoto ?: "") }
         var cardBackPhoto by remember { mutableStateOf(editing?.cardBackPhoto ?: "") }
         var scanningBackSide by remember { mutableStateOf(false) }
