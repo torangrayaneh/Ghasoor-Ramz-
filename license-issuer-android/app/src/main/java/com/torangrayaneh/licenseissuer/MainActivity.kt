@@ -71,9 +71,17 @@ private fun ensureSigningKey(): String {
     return Base64.encodeToString(cert.publicKey.encoded, Base64.NO_WRAP)
 }
 
-private fun issueLicense(requestBytes: ByteArray, customerName: String): ByteArray {
+private fun parseRequestDocument(requestBytes: ByteArray): JSONObject {
     require(requestBytes.isNotEmpty() && requestBytes.size <= 64 * 1024) { "فایل درخواست خالی یا بیش از حد بزرگ است." }
-    val request = JSONObject(String(requestBytes, Charsets.UTF_8))
+    val raw = String(requestBytes, Charsets.UTF_8)
+    val start = raw.indexOf('{')
+    val end = raw.lastIndexOf('}')
+    require(start >= 0 && end > start) { "قالب فایل درخواست قابل شناسایی نیست." }
+    return JSONObject(raw.substring(start, end + 1))
+}
+
+private fun issueLicense(requestBytes: ByteArray, customerName: String): ByteArray {
+    val request = parseRequestDocument(requestBytes)
     require(request.optInt("schemaVersion") == 1) { "نسخه قالب درخواست پشتیبانی نمی‌شود." }
     require(request.optString("productId") == PRODUCT_ID) { "این درخواست مربوط به گاوصندوق رمز من نیست." }
     require(request.optString("applicationId") == EXPECTED_APP_ID) { "شناسه برنامه درخواست معتبر نیست." }
@@ -115,7 +123,7 @@ private fun IssuerScreen() {
                 val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                     ?: error("خواندن فایل درخواست ممکن نشد.")
                 pendingLicense = issueLicense(bytes, customer)
-                val req = JSONObject(String(bytes, Charsets.UTF_8))
+                val req = parseRequestDocument(bytes)
                 outputName = "GhasoorRamz-${req.optString("requestId").take(8)}.grlicense"
                 message = "درخواست معتبر است؛ مجوز آماده ذخیره‌سازی است."
             } catch (e: Exception) {
@@ -176,7 +184,7 @@ private fun IssuerScreen() {
                     Text("۲. صدور مجوز مشتری", color = Gold, fontWeight = FontWeight.Bold)
                     OutlinedTextField(value = customer, onValueChange = { customer = it }, label = { Text("نام مشتری (اختیاری)") }, modifier = Modifier.fillMaxWidth())
                     Button(
-                        onClick = { if (publicKey.isBlank()) message = "ابتدا کلید فروشنده را بسازید." else requestPicker.launch(arrayOf("application/json", "text/*", "*/*")) },
+                        onClick = { if (publicKey.isBlank()) message = "ابتدا کلید فروشنده را بسازید." else requestPicker.launch(arrayOf("text/plain", "application/json", "text/*", "*/*")) },
                         enabled = publicKey.isNotBlank(), modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Filled.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text("انتخاب فایل درخواست مشتری")
