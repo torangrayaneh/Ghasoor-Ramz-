@@ -1,8 +1,7 @@
 name: Build Android APK
 
 on:
-  push:
-    branches: [main]
+  # Debug builds are manual only; public releases must use the permanent signing key.
   workflow_dispatch:
 
 permissions:
