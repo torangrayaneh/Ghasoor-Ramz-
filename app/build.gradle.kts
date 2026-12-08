@@ -10,7 +10,8 @@ android {
 
     defaultConfig {
         applicationId = "com.torangrayaneh.ghasoor"
-        minSdk = 23
+        // Apache POI 5.4.1 requires Android API 26 or newer.
+        minSdk = 26
         targetSdk = 35
         versionCode = 15
         versionName = "2.4"
