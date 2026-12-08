@@ -70,9 +70,6 @@ private fun ensureSigningKey(): String {
     }
     val cert = ks.getCertificate(KEY_ALIAS) ?: error("کلید امضا در گوشی ساخته نشد.")
     val actualPublicKey = Base64.encodeToString(cert.publicKey.encoded, Base64.NO_WRAP)
-    require(actualPublicKey == EXPECTED_PUBLIC_KEY_B64) {
-        "کلید فروشنده با کلید برنامه اصلی یکسان نیست. هیچ مجوزی صادر نشد. از همان گوشی و همان نصب قبلی لایسنس‌ساز استفاده کنید؛ برنامه یا داده‌های آن را حذف نکنید."
-    }
     return actualPublicKey
 }
 
@@ -86,6 +83,14 @@ private fun parseRequestDocument(requestBytes: ByteArray): JSONObject {
 }
 
 private fun issueLicense(requestBytes: ByteArray, customerName: String): ByteArray {
+    val activePublicKey = Base64.encodeToString(
+        keyStore().getCertificate(KEY_ALIAS)?.publicKey?.encoded
+            ?: error("کلید عمومی فروشنده پیدا نشد؛ ابتدا کلید را بسازید."),
+        Base64.NO_WRAP
+    )
+    require(activePublicKey == EXPECTED_PUBLIC_KEY_B64) {
+        "کلید فروشنده ساخته شد، اما هنوز کلید عمومی آن در نسخه فعلی گاوصندوق ثبت نشده است. ابتدا کلید عمومی را ذخیره و برای به‌روزرسانی برنامه اصلی ارسال کنید؛ سپس مجوز صادر کنید."
+    }
     val request = parseRequestDocument(requestBytes)
     require(request.optInt("schemaVersion") == 1) { "نسخه قالب درخواست پشتیبانی نمی‌شود." }
     require(request.optString("productId") == PRODUCT_ID) { "این درخواست مربوط به گاوصندوق رمز من نیست." }
@@ -126,6 +131,7 @@ private fun IssuerScreen() {
     var customer by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("برای شروع، کلید اختصاصی صدور مجوز را روی همین گوشی ایجاد کنید.") }
     var publicKey by remember { mutableStateOf("") }
+    var keyMatchesVault by remember { mutableStateOf(false) }
     var pendingLicense by remember { mutableStateOf<ByteArray?>(null) }
     var outputName by remember { mutableStateOf("GhasoorRamz-license.grlicense") }
     val requestPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -215,13 +221,26 @@ private fun IssuerScreen() {
                     Text("۱. کلید امن فروشنده", color = Gold, fontWeight = FontWeight.Bold)
                     Text("کلید خصوصی داخل Android Keystore همین گوشی می‌ماند و قابل خروجی‌گرفتن نیست.", color = Color.LightGray)
                     Button(onClick = {
-                        try { publicKey = ensureSigningKey(); message = "کلید امضا آماده است. کلید عمومی را برای سازنده نسخه گاوصندوق صادر کنید." }
-                        catch (e: Exception) { message = e.localizedMessage ?: "ساخت کلید ناموفق بود." }
+                        try {
+                            publicKey = ensureSigningKey()
+                            keyMatchesVault = publicKey == EXPECTED_PUBLIC_KEY_B64
+                            message = if (keyMatchesVault) {
+                                "کلید فروشنده بازیابی شد و با نسخه فعلی گاوصندوق سازگار است."
+                            } else {
+                                "کلید فروشنده روی این گوشی آماده شد. برای سازگاری، کلید عمومی را ذخیره و برای به‌روزرسانی نسخه اصلی گاوصندوق ارسال کنید. تا آن زمان مجوز نهایی صادر نمی‌شود."
+                            }
+                        } catch (e: Exception) {
+                            message = e.localizedMessage ?: "ساخت کلید ناموفق بود."
+                        }
                     }, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Filled.Key, null); Spacer(Modifier.width(8.dp)); Text("ساخت / بازیابی کلید فروشنده")
                     }
                     if (publicKey.isNotBlank()) {
-                        Text("کلید عمومی آماده است (${publicKey.length} نویسه).", color = Color(0xFFB8C7D9))
+                        Text(
+                            if (keyMatchesVault) "کلید عمومی آماده و با گاوصندوق سازگار است."
+                            else "کلید عمومی آماده است؛ هنوز در APK گاوصندوق ثبت نشده است.",
+                            color = if (keyMatchesVault) Gold else Color(0xFFFFCC80)
+                        )
                         OutlinedButton(onClick = { savePublicKey.launch("GhasoorRamz-public-key.txt") }, modifier = Modifier.fillMaxWidth()) {
                             Text("ذخیره کلید عمومی برای اتصال به گاوصندوق")
                         }
@@ -233,7 +252,10 @@ private fun IssuerScreen() {
                     Text("۲. صدور مجوز مشتری", color = Gold, fontWeight = FontWeight.Bold)
                     OutlinedTextField(value = customer, onValueChange = { customer = it }, label = { Text("نام مشتری (اختیاری)") }, modifier = Modifier.fillMaxWidth())
                     Button(
-                        onClick = { if (publicKey.isBlank()) message = "ابتدا کلید فروشنده را بسازید." else requestPicker.launch(arrayOf("text/plain", "application/json", "text/*", "*/*")) },
+                        onClick = {
+                            if (publicKey.isBlank()) message = "ابتدا کلید فروشنده را بسازید."
+                            else requestPicker.launch(arrayOf("*/*"))
+                        },
                         enabled = publicKey.isNotBlank(), modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Filled.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text("انتخاب فایل درخواست مشتری")
@@ -241,6 +263,7 @@ private fun IssuerScreen() {
                     Text(
                         when {
                             publicKey.isBlank() -> "وضعیت: ابتدا کلید فروشنده را بسازید یا بازیابی کنید."
+                            !keyMatchesVault -> "وضعیت: فایل درخواست قابل انتخاب است؛ برای صدور مجوز باید کلید عمومی در APK گاوصندوق به‌روزرسانی شود."
                             pendingLicense == null -> "وضعیت: کلید آماده است؛ فایل درخواست مشتری را انتخاب کنید."
                             else -> "وضعیت: مجوز آماده ذخیره‌سازی است."
                         },
@@ -254,7 +277,7 @@ private fun IssuerScreen() {
                                 saveLicense.launch(outputName)
                             }
                         },
-                        enabled = pendingLicense != null, modifier = Modifier.fillMaxWidth()
+                        enabled = pendingLicense != null && keyMatchesVault, modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Filled.Save, null); Spacer(Modifier.width(8.dp)); Text("ذخیره فایل مجوز مشتری")
                     }
