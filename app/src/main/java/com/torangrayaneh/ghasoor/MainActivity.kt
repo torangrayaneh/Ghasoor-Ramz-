@@ -118,7 +118,8 @@ data class VaultEntry(
     val cardPin1: String = "",
     val cardPin2: String = "",
     val mobileBankPassword: String = "",
-    val internetBankPassword: String = ""
+    val internetBankPassword: String = "",
+    val website: String = ""
 )
 
 class MainActivity : FragmentActivity() {
@@ -241,7 +242,7 @@ private class VaultStore(private val activity: FragmentActivity) {
                 (0 until oldHistory.length()).map { oldHistory.getString(it) }, o.optString("cardPhoto", ""),
                 o.optString("cardNumber", o.optString("username", "")), o.optString("cardHolder", ""),
                 o.optString("cvv2", ""), o.optString("expiry", ""), o.optString("iban", ""), o.optString("bankName", ""), o.optString("cardBackPhoto", ""),
-                o.optString("cardPin1", ""), o.optString("cardPin2", ""), o.optString("mobileBankPassword", ""), o.optString("internetBankPassword", ""))
+                o.optString("cardPin1", ""), o.optString("cardPin2", ""), o.optString("mobileBankPassword", ""), o.optString("internetBankPassword", ""), o.optString("website", ""))
         }
     }
     fun save(entries: List<VaultEntry>) {
@@ -256,7 +257,7 @@ private class VaultStore(private val activity: FragmentActivity) {
                 .put("cardNumber", e.cardNumber).put("cardHolder", e.cardHolder).put("cvv2", e.cvv2)
                 .put("expiry", e.expiry).put("iban", e.iban).put("bankName", e.bankName).put("cardBackPhoto", e.cardBackPhoto)
                 .put("cardPin1", e.cardPin1).put("cardPin2", e.cardPin2)
-                .put("mobileBankPassword", e.mobileBankPassword).put("internetBankPassword", e.internetBankPassword))
+                .put("mobileBankPassword", e.mobileBankPassword).put("internetBankPassword", e.internetBankPassword).put("website", e.website))
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
@@ -275,7 +276,7 @@ private class VaultStore(private val activity: FragmentActivity) {
                 .put("cardNumber", e.cardNumber).put("cardHolder", e.cardHolder).put("cvv2", e.cvv2)
                 .put("expiry", e.expiry).put("iban", e.iban).put("bankName", e.bankName).put("cardBackPhoto", e.cardBackPhoto)
                 .put("cardPin1", e.cardPin1).put("cardPin2", e.cardPin2)
-                .put("mobileBankPassword", e.mobileBankPassword).put("internetBankPassword", e.internetBankPassword))
+                .put("mobileBankPassword", e.mobileBankPassword).put("internetBankPassword", e.internetBankPassword).put("website", e.website))
         }
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val portableKey = SecretKeySpec(derive(backupPassword, salt), "AES")
@@ -301,7 +302,7 @@ private class VaultStore(private val activity: FragmentActivity) {
                 (0 until oldHistory.length()).map { oldHistory.getString(it) }, o.optString("cardPhoto", ""),
                 o.optString("cardNumber", o.optString("username", "")), o.optString("cardHolder", ""),
                 o.optString("cvv2", ""), o.optString("expiry", ""), o.optString("iban", ""), o.optString("bankName", ""), o.optString("cardBackPhoto", ""),
-                o.optString("cardPin1", ""), o.optString("cardPin2", ""), o.optString("mobileBankPassword", ""), o.optString("internetBankPassword", ""))
+                o.optString("cardPin1", ""), o.optString("cardPin2", ""), o.optString("mobileBankPassword", ""), o.optString("internetBankPassword", ""), o.optString("website", ""))
         }    }
 
     /**
@@ -351,6 +352,50 @@ private class VaultStore(private val activity: FragmentActivity) {
         }
     }
 
+}
+
+private data class ServiceBrand(val displayName: String, val monogram: String, val color: Color)
+
+private fun detectServiceBrand(username: String, website: String = ""): ServiceBrand? {
+    val source = (username + " " + website).lowercase(Locale.ROOT)
+    return when {
+        "gmail.com" in source || "googlemail.com" in source || "google" in source ->
+            ServiceBrand("Gmail", "M", Color(0xFFEA4335))
+        "hotmail." in source || "outlook." in source || "live.com" in source || "microsoft" in source ->
+            ServiceBrand("Outlook", "O", Color(0xFF1686D9))
+        "yahoo." in source || "yahoo" in source -> ServiceBrand("Yahoo", "Y!", Color(0xFF6001D2))
+        "icloud." in source || "apple.com" in source -> ServiceBrand("iCloud", "i", Color(0xFF9CA3AF))
+        "instagram.com" in source || "instagram" in source -> ServiceBrand("Instagram", "◎", Color(0xFFE1306C))
+        "facebook.com" in source || "facebook" in source -> ServiceBrand("Facebook", "f", Color(0xFF1877F2))
+        "telegram.org" in source || "t.me" in source || "telegram" in source -> ServiceBrand("Telegram", "➤", Color(0xFF229ED9))
+        "whatsapp.com" in source || "whatsapp" in source -> ServiceBrand("WhatsApp", "◉", Color(0xFF25D366))
+        "github.com" in source || "github" in source -> ServiceBrand("GitHub", "GH", Color(0xFF6E5494))
+        "linkedin.com" in source || "linkedin" in source -> ServiceBrand("LinkedIn", "in", Color(0xFF0A66C2))
+        "netflix.com" in source || "netflix" in source -> ServiceBrand("Netflix", "N", Color(0xFFE50914))
+        else -> null
+    }
+}
+
+@Composable
+private fun ServiceBrandMark(entry: VaultEntry, size: androidx.compose.ui.unit.Dp) {
+    val brand = remember(entry.title, entry.username, entry.website) {
+        detectServiceBrand(entry.title + " " + entry.username, entry.website)
+    }
+    val tint = brand?.color ?: Gold
+    Surface(
+        modifier = Modifier.size(size),
+        shape = RoundedCornerShape(11.dp),
+        color = tint.copy(alpha = 0.16f),
+        border = androidx.compose.foundation.BorderStroke(1.dp, tint.copy(alpha = 0.45f))
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                brand?.monogram ?: entry.title.trim().take(1).uppercase(Locale.ROOT).ifBlank { "•" },
+                color = tint, fontWeight = FontWeight.ExtraBold,
+                style = MaterialTheme.typography.titleMedium
+            )
+        }
+    }
 }
 
 private fun xmlEscape(value: String): String = value
@@ -1319,7 +1364,7 @@ private fun VaultApp(activity: MainActivity) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Metric("کل موارد", entries.size.toString())
                                     Metric("بانک‌ها", entries.count { it.category == "بانک و کارت بانکی" }.toString())
-                                    Metric("برنامه‌ها", entries.count { it.category == "اپلیکیشن و شبکه اجتماعی" }.toString())
+                                    Metric("برنامه‌ها", entries.count { it.category != "بانک و کارت بانکی" }.toString())
                                 }
                             }
                         }
@@ -1622,6 +1667,7 @@ private fun VaultApp(activity: MainActivity) {
         var username by remember { mutableStateOf(editing?.username ?: "") }
         var secret by remember { mutableStateOf(editing?.secret ?: "") }
         var note by remember { mutableStateOf(editing?.note ?: "") }
+        var website by remember { mutableStateOf(editing?.website ?: "") }
         var cardPhoto by remember { mutableStateOf(editing?.cardPhoto ?: "") }
         var cardBackPhoto by remember { mutableStateOf(editing?.cardBackPhoto ?: "") }
         var scanningBackSide by remember { mutableStateOf(false) }
@@ -1772,20 +1818,20 @@ private fun VaultApp(activity: MainActivity) {
                     modifier = Modifier.heightIn(max = 290.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(title, { title = it }, label = { Text("عنوان؛ مثلاً بانک ملت") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(title, { title = it },
+                        label = { Text(if (category == "بانک و کارت بانکی") "عنوان؛ مثلاً بانک ملت" else "نام سرویس؛ مثلاً Gmail یا Instagram") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth())
                     var expanded by remember { mutableStateOf(false) }
-                    Box {
-                        OutlinedButton(onClick = { expanded = true }) { Text(category) }
-                        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                            listOf(
-                                "بانک و کارت بانکی",
-                                "اپلیکیشن و شبکه اجتماعی",
-                                "ایمیل",
-                                "وب‌سایت و سرویس آنلاین",
-                                "یادداشت امن",
-                                "سایر"
-                            ).forEach {
-                                DropdownMenuItem(text = { Text(it) }, onClick = { category = it; expanded = false })
+                    if (tab == VaultTab.HOME || editing != null) {
+                        Box {
+                            OutlinedButton(onClick = { expanded = true }) { Text(category) }
+                            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                val options = if (tab == VaultTab.BANKS) listOf("بانک و کارت بانکی")
+                                    else if (tab == VaultTab.APPS) listOf("اپلیکیشن و شبکه اجتماعی", "ایمیل", "وب‌سایت و سرویس آنلاین", "یادداشت امن", "سایر")
+                                    else listOf("بانک و کارت بانکی", "اپلیکیشن و شبکه اجتماعی", "ایمیل", "وب‌سایت و سرویس آنلاین", "یادداشت امن", "سایر")
+                                options.forEach { option ->
+                                    DropdownMenuItem(text = { Text(option) }, onClick = { category = option; expanded = false })
+                                }
                             }
                         }
                     }
@@ -1907,10 +1953,19 @@ private fun VaultApp(activity: MainActivity) {
                             )
                         }
                     } else {
-                        OutlinedTextField(username, { username = it }, label = { Text("نام کاربری / شناسه") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(secret, { secret = it }, label = { Text("رمز یا اطلاعات محرمانه") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(username, { value ->
+                            username = value
+                            if (title.isBlank() || title == editing?.title) detectServiceBrand(value, website)?.let { title = it.displayName }
+                        }, label = { Text("ایمیل / نام کاربری / شناسه") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(secret, { secret = it }, label = { Text("رمز عبور") },
+                            visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(website, { value ->
+                            website = value
+                            if (title.isBlank() || title == editing?.title) detectServiceBrand(username, value)?.let { title = it.displayName }
+                        }, label = { Text("آدرس وب‌سایت (اختیاری)") },
+                            placeholder = { Text("مثلاً https://mail.google.com") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
-                    OutlinedTextField(note, { note = it }, label = { Text("یادداشت") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(note, { note = it }, label = { Text("توضیحات (اختیاری)") }, modifier = Modifier.fillMaxWidth())
                 }
             },
             confirmButton = {
@@ -1934,7 +1989,8 @@ private fun VaultApp(activity: MainActivity) {
                             cardNumber = cardNumber, cardHolder = cardHolder, cvv2 = cvv2,
                             expiry = expiry, iban = iban, bankName = resolvedBankName, cardBackPhoto = cardBackPhoto,
                             cardPin1 = cardPin1, cardPin2 = cardPin2,
-                            mobileBankPassword = mobileBankPassword, internetBankPassword = internetBankPassword
+                            mobileBankPassword = mobileBankPassword, internetBankPassword = internetBankPassword,
+                            website = if (isBankCard) "" else website
                         ) else old.copy(
                             title = savedTitle, category = category, username = savedUsername,
                             secret = secret, note = note, updatedAt = System.currentTimeMillis(), cardPhoto = cardPhoto,
@@ -1942,6 +1998,7 @@ private fun VaultApp(activity: MainActivity) {
                             expiry = expiry, iban = iban, bankName = resolvedBankName, cardBackPhoto = cardBackPhoto,
                             cardPin1 = cardPin1, cardPin2 = cardPin2,
                             mobileBankPassword = mobileBankPassword, internetBankPassword = internetBankPassword,
+                            website = if (isBankCard) "" else website,
                             history = if (secret != old.secret && secret.isNotBlank()) old.history + old.secret else old.history
                         )
                         try {
@@ -1954,7 +2011,7 @@ private fun VaultApp(activity: MainActivity) {
                             }
                             showAdd = false
                             editing = null
-                            Toast.makeText(activity, "اطلاعات کارت با موفقیت ذخیره شد.", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(activity, if (isBankCard) "اطلاعات کارت با موفقیت ذخیره شد." else "حساب کاربری با موفقیت ذخیره شد.", Toast.LENGTH_SHORT).show()
                         } catch (e: Exception) {
                             Toast.makeText(activity, "ذخیره ناموفق بود: ${e.localizedMessage ?: "خطای حافظه"}", Toast.LENGTH_LONG).show()
                         }
