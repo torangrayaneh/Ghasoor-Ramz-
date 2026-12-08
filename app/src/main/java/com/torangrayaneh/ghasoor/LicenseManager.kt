@@ -1,7 +1,6 @@
 package com.torangrayaneh.ghasoor
 
 import android.content.Context
-import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -9,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.*
@@ -18,7 +16,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -170,7 +167,6 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
                 label = { Text("کد فعال‌سازی خرید") },
                 placeholder = { Text("GR-XXXX-XXXX-XXXX-XXXX-XXXX") },
                 singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
                 enabled = !working
             )
             if (message.isNotBlank()) {
