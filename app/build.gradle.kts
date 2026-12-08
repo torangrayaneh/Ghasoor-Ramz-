@@ -12,8 +12,8 @@ android {
         applicationId = "com.torangrayaneh.ghasoor"
         minSdk = 23
         targetSdk = 35
-        versionCode = 13
-        versionName = "2.2"
+        versionCode = 14
+        versionName = "2.3"
         // The target Poco handset uses ARM; omit emulator-only x86 binaries to keep the APK compact.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
