@@ -142,7 +142,12 @@ private fun IssuerScreen() {
                     it.write(bytes)
                     it.flush()
                 }
-                message = "فایل مجوز با موفقیت ذخیره شد. آن را برای مشتری ارسال کنید."
+                val check = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: error("فایل نوشته شد اما امکان بررسی محتوای آن وجود ندارد.")
+                require(check.contentEquals(bytes) && check.isNotEmpty()) {
+                    "فایل مجوز خالی یا ناقص ذخیره شده است؛ حافظه یا پوشه دیگری را انتخاب کنید."
+                }
+                message = "فایل مجوز با موفقیت ذخیره و بررسی شد (" + check.size + " بایت). آن را برای مشتری ارسال کنید."
                 pendingLicense = null
             } catch (e: Exception) {
                 message = "خطا در ذخیره فایل: " + (e.localizedMessage ?: e.javaClass.simpleName)
@@ -156,8 +161,20 @@ private fun IssuerScreen() {
     val savePublicKey = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri != null && publicKey.isNotBlank()) {
             try {
-                context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(publicKey.toByteArray()) }
-                message = "کلید عمومی ذخیره شد. این کلید باید در نسخه بعدی گاوصندوق قرار بگیرد."
+                val keyBytes = publicKey.trim().toByteArray(Charsets.UTF_8)
+                require(keyBytes.isNotEmpty()) { "کلید عمومی خالی است؛ ابتدا کلید فروشنده را بسازید." }
+                val output = context.contentResolver.openOutputStream(uri, "wt")
+                    ?: error("امکان بازکردن فایل برای نوشتن وجود ندارد؛ پوشه دیگری را انتخاب کنید.")
+                output.use {
+                    it.write(keyBytes)
+                    it.flush()
+                }
+                val check = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: error("فایل ذخیره شد اما امکان بررسی دوباره آن وجود ندارد.")
+                require(check.contentEquals(keyBytes) && check.isNotEmpty()) {
+                    "فایل کلید عمومی خالی یا ناقص ذخیره شده است؛ محل دیگری را انتخاب کنید."
+                }
+                message = "کلید عمومی با موفقیت ذخیره و بررسی شد (" + check.size + " بایت). این فایل را برای سازنده نسخه گاوصندوق بفرستید."
             } catch (e: Exception) { message = e.localizedMessage ?: "ذخیره کلید عمومی ناموفق بود." }
         }
     }
