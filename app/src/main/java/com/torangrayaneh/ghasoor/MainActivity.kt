@@ -17,6 +17,8 @@ import java.io.ByteArrayOutputStream
 import android.util.Base64
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
@@ -1687,6 +1689,28 @@ private fun VaultApp(activity: MainActivity) {
         var cardPhoto by remember { mutableStateOf(editing?.cardPhoto ?: "") }
         var cardBackPhoto by remember { mutableStateOf(editing?.cardBackPhoto ?: "") }
         var scanningBackSide by remember { mutableStateOf(false) }
+        val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            if (uri != null) {
+                try {
+                    val source = activity.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                        ?: throw IllegalStateException("خواندن تصویر انتخاب‌شده ممکن نشد.")
+                    val ratio = minOf(1f, 2400f / maxOf(source.width, source.height))
+                    val resized = if (ratio < 1f) Bitmap.createScaledBitmap(
+                        source, (source.width * ratio).toInt(), (source.height * ratio).toInt(), true
+                    ) else source
+                    val output = ByteArrayOutputStream()
+                    resized.compress(Bitmap.CompressFormat.JPEG, 94, output)
+                    latestCardPhoto = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+                    if (resized !== source) resized.recycle()
+                    source.recycle()
+                    cameraErrorMessage = "تصویر از گالری دریافت شد؛ در حال استخراج اطلاعات کارت..."
+                } catch (e: Exception) {
+                    cameraErrorMessage = "بارگذاری تصویر ناموفق بود: ${e.localizedMessage ?: "فایل تصویر معتبر نیست"}"
+                }
+            } else {
+                cameraErrorMessage = "انتخاب تصویر لغو شد."
+            }
+        }
         var cardNumber by remember { mutableStateOf(editing?.cardNumber?.takeIf { it.isNotBlank() } ?: editing?.username.orEmpty()) }
         var cardHolder by remember { mutableStateOf(editing?.cardHolder ?: "") }
         var cvv2 by remember { mutableStateOf(editing?.cvv2 ?: "") }
@@ -2013,28 +2037,25 @@ private fun VaultApp(activity: MainActivity) {
                         ) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Filled.DocumentScanner, contentDescription = null, tint = Gold)
+                                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = Gold)
                                     Spacer(Modifier.width(8.dp))
                                     Column(Modifier.weight(1f)) {
-                                        Text("اسکن هوشمند کارت", color = Cream, fontWeight = FontWeight.SemiBold)
-                                        Text("عکاسی، برش کارت و استخراج اطلاعات", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                        Text("خواندن هوشمند کارت از گالری", color = Cream, fontWeight = FontWeight.SemiBold)
+                                        Text("انتخاب عکس کارت و استخراج خودکار اطلاعات", color = Muted, style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
                                 Button(
                                     onClick = {
-                                        // Never leave an older image visible if this scan fails.
                                         scanningBackSide = false
-                                        cardPhoto = ""
-                                        latestCardPhoto = null
-                                        launchCamera()
+                                        galleryPicker.launch("image/*")
                                     },
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Navy),
                                     shape = RoundedCornerShape(14.dp)
                                 ) {
-                                    Icon(Icons.Filled.CameraAlt, contentDescription = null)
+                                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
                                     Spacer(Modifier.width(8.dp))
-                                    Text(if (cardPhoto.isBlank()) "عکاسی و اسکن کارت" else "اسکن مجدد کارت", fontWeight = FontWeight.Bold)
+                                    Text(if (cardPhoto.isBlank()) "بارگذاری عکس کارت از گالری" else "انتخاب عکس دیگر از گالری", fontWeight = FontWeight.Bold)
                                 }
                                 if (cameraErrorMessage.isNotBlank()) Text(cameraErrorMessage, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                                 if (cardPhoto.isNotBlank()) {
@@ -2052,16 +2073,15 @@ private fun VaultApp(activity: MainActivity) {
                                 Button(
                                     onClick = {
                                         scanningBackSide = true
-                                        latestCardPhoto = null
-                                        launchCamera()
+                                        galleryPicker.launch("image/*")
                                     },
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Gold),
                                     shape = RoundedCornerShape(14.dp)
                                 ) {
-                                    Icon(Icons.Filled.Flip, contentDescription = null)
+                                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
                                     Spacer(Modifier.width(8.dp))
-                                    Text(if (cardBackPhoto.isBlank()) "اسکن پشت کارت (CVV2)" else "اسکن مجدد پشت کارت")
+                                    Text(if (cardBackPhoto.isBlank()) "بارگذاری عکس پشت کارت از گالری" else "انتخاب عکس دیگر برای پشت کارت")
                                 }
                                 if (cardBackPhoto.isNotBlank()) {
                                     val backBytes = remember(cardBackPhoto) { Base64.decode(cardBackPhoto, Base64.NO_WRAP) }
