@@ -1,0 +1,196 @@
+package com.torangrayaneh.licenseissuer
+
+import android.os.Bundle
+import android.util.Base64
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import org.json.JSONObject
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.Signature
+import java.security.spec.RSAKeyGenParameterSpec
+import java.security.interfaces.RSAPublicKey
+import java.security.SecureRandom
+import java.util.UUID
+import javax.security.auth.x500.X500Principal
+
+private const val KEY_ALIAS = "ghasoor_license_issuer_rsa_v1"
+private const val PRODUCT_ID = "ghasoor-ramz"
+private const val EXPECTED_APP_ID = "com.torangrayaneh.ghasoor"
+private val Ink = Color(0xFF0B1220)
+private val Panel = Color(0xFF172235)
+private val Gold = Color(0xFFD6B36A)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { IssuerScreen() }
+    }
+}
+
+private fun keyStore(): KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+
+private fun ensureSigningKey(): String {
+    val ks = keyStore()
+    if (!ks.containsAlias(KEY_ALIAS)) {
+        val generator = KeyPairGenerator.getInstance("RSA", "AndroidKeyStore")
+        val spec = android.security.keystore.KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            android.security.keystore.KeyProperties.PURPOSE_SIGN
+        ).setDigests(android.security.keystore.KeyProperties.DIGEST_SHA256)
+            .setAlgorithmParameterSpec(RSAKeyGenParameterSpec(3072, RSAKeyGenParameterSpec.F4))
+            .setCertificateSubject(X500Principal("CN=GhasoorRamz License Issuer"))
+            .setCertificateSerialNumber(java.math.BigInteger.valueOf(System.currentTimeMillis()))
+            .setCertificateNotBefore(java.util.Date())
+            .setCertificateNotAfter(java.util.Date(System.currentTimeMillis() + 20L * 365 * 24 * 60 * 60 * 1000))
+            .setRandomizedEncryptionRequired(false)
+            .build()
+        generator.initialize(spec)
+        generator.generateKeyPair()
+    }
+    val cert = ks.getCertificate(KEY_ALIAS) ?: error("کلید امضا در گوشی ساخته نشد.")
+    return Base64.encodeToString(cert.publicKey.encoded, Base64.NO_WRAP)
+}
+
+private fun issueLicense(requestBytes: ByteArray, customerName: String): ByteArray {
+    require(requestBytes.isNotEmpty() && requestBytes.size <= 64 * 1024) { "فایل درخواست خالی یا بیش از حد بزرگ است." }
+    val request = JSONObject(String(requestBytes, Charsets.UTF_8))
+    require(request.optInt("schemaVersion") == 1) { "نسخه قالب درخواست پشتیبانی نمی‌شود." }
+    require(request.optString("productId") == PRODUCT_ID) { "این درخواست مربوط به گاوصندوق رمز من نیست." }
+    require(request.optString("applicationId") == EXPECTED_APP_ID) { "شناسه برنامه درخواست معتبر نیست." }
+    val deviceId = request.optString("deviceId")
+    require(deviceId.length >= 20) { "شناسه دستگاه ناقص است؛ فایل درخواست را دوباره از برنامه بسازید." }
+    require(request.optString("requestId").isNotBlank()) { "شناسه درخواست وجود ندارد." }
+
+    val payload = JSONObject()
+        .put("productId", PRODUCT_ID)
+        .put("licenseType", "lifetime")
+        .put("maxDevices", 1)
+        .put("deviceId", deviceId)
+        .put("licenseId", UUID.randomUUID().toString())
+        .put("issuedAt", System.currentTimeMillis())
+        .put("customer", customerName.trim())
+        .toString()
+        .toByteArray(Charsets.UTF_8)
+
+    val signer = Signature.getInstance("SHA256withRSA")
+    signer.initSign(keyStore().getKey(KEY_ALIAS, null) as java.security.PrivateKey)
+    signer.update(payload)
+    val certificate = JSONObject()
+        .put("payload", Base64.encodeToString(payload, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING))
+        .put("signature", Base64.encodeToString(signer.sign(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING))
+    return certificate.toString(2).toByteArray(Charsets.UTF_8)
+}
+
+@Composable
+private fun IssuerScreen() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var customer by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("برای شروع، کلید اختصاصی صدور مجوز را روی همین گوشی ایجاد کنید.") }
+    var publicKey by remember { mutableStateOf("") }
+    var pendingLicense by remember { mutableStateOf<ByteArray?>(null) }
+    var outputName by remember { mutableStateOf("GhasoorRamz-license.grlicense") }
+    val requestPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: error("خواندن فایل درخواست ممکن نشد.")
+                pendingLicense = issueLicense(bytes, customer)
+                val req = JSONObject(String(bytes, Charsets.UTF_8))
+                outputName = "GhasoorRamz-${req.optString("requestId").take(8)}.grlicense"
+                message = "درخواست معتبر است؛ مجوز آماده ذخیره‌سازی است."
+            } catch (e: Exception) {
+                pendingLicense = null
+                message = e.localizedMessage ?: "صدور مجوز ناموفق بود."
+            }
+        }
+    }
+    val saveLicense = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val bytes = pendingLicense
+        if (uri != null && bytes != null) {
+            try {
+                context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
+                    ?: error("ذخیره فایل ممکن نشد.")
+                message = "فایل مجوز با موفقیت ذخیره شد. آن را برای مشتری ارسال کنید."
+                pendingLicense = null
+            } catch (e: Exception) { message = e.localizedMessage ?: "ذخیره مجوز ناموفق بود." }
+        }
+    }
+    val savePublicKey = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null && publicKey.isNotBlank()) {
+            try {
+                context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(publicKey.toByteArray()) }
+                message = "کلید عمومی ذخیره شد. این کلید باید در نسخه بعدی گاوصندوق قرار بگیرد."
+            } catch (e: Exception) { message = e.localizedMessage ?: "ذخیره کلید عمومی ناموفق بود." }
+        }
+    }
+
+    MaterialTheme(colorScheme = darkColorScheme(primary = Gold, background = Ink, surface = Panel)) {
+        Column(
+            Modifier.fillMaxSize().background(Ink).verticalScroll(rememberScrollState()).padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Icon(Icons.Filled.Security, null, tint = Gold, modifier = Modifier.size(58.dp))
+            Text("لایسنس‌ساز گاوصندوق", color = Gold, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("صدور مجوز مادام‌العمر و تک‌دستگاهی؛ کاملاً آفلاین", color = Color(0xFFD7DFEA))
+            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("۱. کلید امن فروشنده", color = Gold, fontWeight = FontWeight.Bold)
+                    Text("کلید خصوصی داخل Android Keystore همین گوشی می‌ماند و قابل خروجی‌گرفتن نیست.", color = Color.LightGray)
+                    Button(onClick = {
+                        try { publicKey = ensureSigningKey(); message = "کلید امضا آماده است. کلید عمومی را برای سازنده نسخه گاوصندوق صادر کنید." }
+                        catch (e: Exception) { message = e.localizedMessage ?: "ساخت کلید ناموفق بود." }
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Filled.Key, null); Spacer(Modifier.width(8.dp)); Text("ساخت / بازیابی کلید فروشنده")
+                    }
+                    if (publicKey.isNotBlank()) {
+                        Text("کلید عمومی آماده است (${publicKey.length} نویسه).", color = Color(0xFFB8C7D9))
+                        OutlinedButton(onClick = { savePublicKey.launch("GhasoorRamz-public-key.txt") }, modifier = Modifier.fillMaxWidth()) {
+                            Text("ذخیره کلید عمومی برای اتصال به گاوصندوق")
+                        }
+                    }
+                }
+            }
+            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("۲. صدور مجوز مشتری", color = Gold, fontWeight = FontWeight.Bold)
+                    OutlinedTextField(value = customer, onValueChange = { customer = it }, label = { Text("نام مشتری (اختیاری)") }, modifier = Modifier.fillMaxWidth())
+                    Button(
+                        onClick = { if (publicKey.isBlank()) message = "ابتدا کلید فروشنده را بسازید." else requestPicker.launch(arrayOf("application/json", "text/*", "*/*")) },
+                        enabled = publicKey.isNotBlank(), modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text("انتخاب فایل درخواست مشتری")
+                    }
+                    Button(
+                        onClick = { saveLicense.launch(outputName) },
+                        enabled = pendingLicense != null, modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.Save, null); Spacer(Modifier.width(8.dp)); Text("ذخیره فایل مجوز مشتری")
+                    }
+                }
+            }
+            Text(message, color = Gold, modifier = Modifier.fillMaxWidth())
+            Text("هشدار: حذف برنامه یا پاک‌شدن داده‌های امن گوشی ممکن است کلید خصوصی را از بین ببرد. پیش از صدور انبوه، کلید عمومی را در APK گاوصندوق قرار دهید و با یک درخواست آزمایشی تست کنید.", color = Color(0xFF9AA8BC), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
