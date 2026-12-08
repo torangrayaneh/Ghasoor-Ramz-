@@ -1376,7 +1376,18 @@ private fun VaultApp(activity: MainActivity) {
                                 }
                             }
                         }
-                        Spacer(Modifier.height(18.dp))
+                        Spacer(Modifier.height(12.dp))
+                        VaultCard {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.VerifiedUser, null, tint = Gold, modifier = Modifier.size(28.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text("مجوز دائمی فعال", color = Cream, fontWeight = FontWeight.Bold)
+                                    Text("اختصاصی برای یک دستگاه • قابل استفاده بدون اینترنت", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
                         Text("دسترسی سریع", color = Cream, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
