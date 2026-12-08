@@ -9,6 +9,8 @@ android {
     compileSdk = 35
 
     defaultConfig {
+        val licenseApiUrl = providers.environmentVariable("LICENSE_API_URL").orElse("").get()
+        buildConfigField("String", "LICENSE_API_URL", "\"${licenseApiUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         applicationId = "com.torangrayaneh.ghasoor"
         minSdk = 23
         targetSdk = 35
@@ -47,7 +49,7 @@ android {
         }
     }
 
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
