@@ -2,6 +2,8 @@ name: Build v3 APK
 on:
   push:
     branches: [main, feature/perpetual-single-device-license, feature/protected-reports]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
