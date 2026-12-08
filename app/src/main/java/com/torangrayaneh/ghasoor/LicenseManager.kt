@@ -44,11 +44,13 @@ class LicenseManager(context: Context) {
     private val keyAlias = "ghasoor_license_device_binding"
     private val productId = "ghasoor-ramz"
 
-    fun isLicensed(): Boolean = try {
-        val payload = prefs.getString("license_payload", null) ?: return false
-        val signature = prefs.getString("license_signature", null) ?: return false
-        verifyAndRead(payload, signature) != null
-    } catch (_: Exception) { false }
+    fun isLicensed(): Boolean {
+        return try {
+            val payload = prefs.getString("license_payload", null) ?: return false
+            val signature = prefs.getString("license_signature", null) ?: return false
+            verifyAndRead(payload, signature) != null
+        } catch (_: Exception) { false }
+    }
 
     suspend fun activate(activationCode: String): String = withContext(Dispatchers.IO) {
         val baseUrl = BuildConfig.LICENSE_API_URL.trim().trimEnd('/')
