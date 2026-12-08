@@ -2,9 +2,7 @@
 
 package com.torangrayaneh.ghasoor
 
-import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
 import android.content.Intent
 import android.content.ContentValues
 import android.os.Bundle
@@ -49,9 +47,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
@@ -1686,10 +1682,10 @@ private fun VaultApp(activity: MainActivity) {
                         }
                         runOcrPass(0)
                     } else {
-                        cameraErrorMessage = "تصویر کارت قابل بازخوانی نیست؛ دوباره عکس بگیرید."
+                        cameraErrorMessage = "تصویر انتخاب‌شده قابل بازخوانی نیست؛ عکس واضح‌تری از گالری انتخاب کنید."
                     }
                 } catch (_: Exception) {
-                    cameraErrorMessage = "عکس موجود است؛ استخراج خودکار انجام نشد. اطلاعات را دستی وارد کنید."
+                    cameraErrorMessage = "تصویر ذخیره شد؛ استخراج خودکار انجام نشد. اطلاعات را بررسی و در صورت نیاز دستی وارد کنید."
                 }
             }
         }
