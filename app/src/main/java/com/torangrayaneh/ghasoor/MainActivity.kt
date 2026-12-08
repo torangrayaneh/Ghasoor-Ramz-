@@ -1663,6 +1663,14 @@ private fun VaultApp(activity: MainActivity) {
 
     if (showAdd) {
         var title by remember { mutableStateOf(editing?.title ?: "") }
+        val commonServices = listOf("Instagram", "Gmail", "Yahoo", "Outlook / Hotmail", "Telegram", "WhatsApp", "YouTube", "Facebook", "X (Twitter)", "Netflix", "Microsoft", "Apple iCloud", "GitHub", "LinkedIn", "TikTok", "Discord", "سایر موارد")
+        var selectedService by remember {
+            mutableStateOf(
+                editing?.title?.takeIf { it in commonServices } ?: if (editing == null) "انتخاب سرویس" else "سایر موارد"
+            )
+        }
+        var serviceExpanded by remember { mutableStateOf(false) }
+        var passwordVisible by remember { mutableStateOf(false) }
         var category by remember { mutableStateOf(editing?.category ?: if (tab == VaultTab.BANKS) "بانک و کارت بانکی" else "اپلیکیشن و شبکه اجتماعی") }
         var username by remember { mutableStateOf(editing?.username ?: "") }
         var secret by remember { mutableStateOf(editing?.secret ?: "") }
@@ -1805,22 +1813,138 @@ private fun VaultApp(activity: MainActivity) {
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Surface(shape = RoundedCornerShape(14.dp), color = Gold.copy(alpha = 0.14f)) {
-                        Icon(Icons.Filled.CreditCard, contentDescription = null, tint = Gold, modifier = Modifier.padding(10.dp))
+                        Icon(
+                            if (category == "بانک و کارت بانکی") Icons.Filled.CreditCard else Icons.Filled.Apps,
+                            contentDescription = null, tint = Gold, modifier = Modifier.padding(10.dp)
+                        )
                     }
                     Column {
-                        Text(if (editing == null) "افزودن کارت بانکی" else "ویرایش کارت بانکی", color = Cream, fontWeight = FontWeight.Bold)
-                        Text("اطلاعات کارت را اسکن یا دستی وارد کنید", color = Muted, style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            if (category == "بانک و کارت بانکی") {
+                                if (editing == null) "افزودن کارت بانکی" else "ویرایش کارت بانکی"
+                            } else {
+                                if (editing == null) "افزودن حساب کاربری" else "ویرایش حساب کاربری"
+                            },
+                            color = Cream, fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            if (category == "بانک و کارت بانکی") "اطلاعات کارت را اسکن یا دستی وارد کنید" else "سرویس را انتخاب و اطلاعات ورود را ثبت کنید",
+                            color = Muted, style = MaterialTheme.typography.labelSmall
+                        )
                     }
                 }
             },
             text = {
                 Column(
-                    modifier = Modifier.heightIn(max = 290.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    OutlinedTextField(title, { title = it },
-                        label = { Text(if (category == "بانک و کارت بانکی") "عنوان؛ مثلاً بانک ملت" else "نام سرویس؛ مثلاً Gmail یا Instagram") },
-                        singleLine = true, modifier = Modifier.fillMaxWidth())
+                    if (category == "بانک و کارت بانکی") {
+                        OutlinedTextField(title, { title = it },
+                            label = { Text("عنوان؛ مثلاً بانک ملت") },
+                            singleLine = true, modifier = Modifier.fillMaxWidth())
+                    } else {
+                        val selectedBrand = detectServiceBrand(selectedService)
+                        Box(Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = { serviceExpanded = true },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Cream)
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Surface(
+                                        modifier = Modifier.size(38.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = (selectedBrand?.color ?: Gold).copy(alpha = 0.18f)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                selectedBrand?.monogram ?: "⋯",
+                                                color = selectedBrand?.color ?: Gold,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        selectedService,
+                                        modifier = Modifier.weight(1f),
+                                        color = if (selectedService == "انتخاب سرویس") Muted else Cream
+                                    )
+                                    Icon(Icons.Filled.ArrowDropDown, contentDescription = "انتخاب سرویس", tint = Gold)
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = serviceExpanded,
+                                onDismissRequest = { serviceExpanded = false },
+                                modifier = Modifier.fillMaxWidth(0.82f).heightIn(max = 360.dp)
+                            ) {
+                                commonServices.forEach { service ->
+                                    val brand = detectServiceBrand(service)
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                Surface(
+                                                    modifier = Modifier.size(32.dp),
+                                                    shape = RoundedCornerShape(9.dp),
+                                                    color = (brand?.color ?: Gold).copy(alpha = 0.18f)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Text(brand?.monogram ?: "⋯", color = brand?.color ?: Gold, fontWeight = FontWeight.Bold)
+                                                    }
+                                                }
+                                                Text(service, color = Cream)
+                                            }
+                                        },
+                                        onClick = {
+                                            selectedService = service
+                                            serviceExpanded = false
+                                            if (service != "سایر موارد") {
+                                                title = service
+                                                val suggestedSite = when (service) {
+                                                    "Instagram" -> "https://www.instagram.com"
+                                                    "Gmail" -> "https://mail.google.com"
+                                                    "Yahoo" -> "https://mail.yahoo.com"
+                                                    "Outlook / Hotmail" -> "https://outlook.live.com"
+                                                    "Telegram" -> "https://web.telegram.org"
+                                                    "WhatsApp" -> "https://web.whatsapp.com"
+                                                    "YouTube" -> "https://www.youtube.com"
+                                                    "Facebook" -> "https://www.facebook.com"
+                                                    "X (Twitter)" -> "https://x.com"
+                                                    "Netflix" -> "https://www.netflix.com"
+                                                    "Microsoft" -> "https://account.microsoft.com"
+                                                    "Apple iCloud" -> "https://www.icloud.com"
+                                                    "GitHub" -> "https://github.com"
+                                                    "LinkedIn" -> "https://www.linkedin.com"
+                                                    "TikTok" -> "https://www.tiktok.com"
+                                                    "Discord" -> "https://discord.com"
+                                                    else -> ""
+                                                }
+                                                if (website.isBlank()) website = suggestedSite
+                                            } else {
+                                                title = if (editing != null && editing?.title !in commonServices) editing?.title.orEmpty() else ""
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        if (selectedService == "سایر موارد") {
+                            OutlinedTextField(
+                                title, { title = it },
+                                label = { Text("نام سرویس یا وب‌سایت دلخواه") },
+                                placeholder = { Text("مثلاً سامانه سازمانی یا سایت شخصی") },
+                                singleLine = true, modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
                     var expanded by remember { mutableStateOf(false) }
                     if (tab == VaultTab.HOME || editing != null) {
                         Box {
@@ -1953,16 +2077,25 @@ private fun VaultApp(activity: MainActivity) {
                             )
                         }
                     } else {
-                        OutlinedTextField(username, { value ->
-                            username = value
-                            if (title.isBlank() || title == editing?.title) detectServiceBrand(value, website)?.let { title = it.displayName }
-                        }, label = { Text("ایمیل / نام کاربری / شناسه") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(secret, { secret = it }, label = { Text("رمز عبور") },
-                            visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(website, { value ->
-                            website = value
-                            if (title.isBlank() || title == editing?.title) detectServiceBrand(username, value)?.let { title = it.displayName }
-                        }, label = { Text("آدرس وب‌سایت (اختیاری)") },
+                        OutlinedTextField(username, { username = it },
+                            label = { Text("ایمیل / نام کاربری / شناسه") },
+                            singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(
+                            secret, { secret = it },
+                            label = { Text("رمز عبور") },
+                            visualTransformation = if (passwordVisible) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                    Icon(
+                                        if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                        contentDescription = if (passwordVisible) "مخفی کردن رمز" else "نمایش رمز",
+                                        tint = Gold
+                                    )
+                                }
+                            },
+                            singleLine = true, modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(website, { website = it }, label = { Text("آدرس وب‌سایت (اختیاری)") },
                             placeholder = { Text("مثلاً https://mail.google.com") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
                     OutlinedTextField(note, { note = it }, label = { Text("توضیحات (اختیاری)") }, modifier = Modifier.fillMaxWidth())
