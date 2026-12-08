@@ -40,12 +40,19 @@ class LicenseManager(context: Context) {
         } catch (_: Exception) { false }
     }
 
-    fun createDeviceRequest(): String = JSONObject()
-        .put("productId", productId)
-        .put("deviceId", deviceId())
-        .put("appVersion", BuildConfig.VERSION_NAME)
-        .put("requestCreatedAt", System.currentTimeMillis())
-        .toString(2)
+    fun createDeviceRequest(): String {
+        val id = deviceId().trim()
+        require(id.length >= 20) { "شناسه دستگاه معتبر نیست؛ امکان ساخت درخواست وجود ندارد." }
+        return JSONObject()
+            .put("schemaVersion", 1)
+            .put("requestId", java.util.UUID.randomUUID().toString())
+            .put("productId", productId)
+            .put("applicationId", app.packageName)
+            .put("deviceId", id)
+            .put("appVersion", BuildConfig.VERSION_NAME)
+            .put("requestCreatedAt", System.currentTimeMillis())
+            .toString(2)
+    }
 
     fun importLicense(fileBytes: ByteArray): String {
         require(fileBytes.size in 2..16_384) { "فایل مجوز خالی یا بیش از حد بزرگ است." }
@@ -107,10 +114,27 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
     ) { uri ->
         if (uri != null) {
             try {
-                context.contentResolver.openOutputStream(uri)?.use {
-                    it.write(licenseManager.createDeviceRequest().toByteArray(Charsets.UTF_8))
-                } ?: throw IllegalStateException("ذخیره فایل درخواست انجام نشد.")
-                message = "فایل درخواست ساخته شد؛ آن را برای فروشنده ارسال کنید."
+                val requestText = licenseManager.createDeviceRequest()
+                val requestBytes = requestText.toByteArray(Charsets.UTF_8)
+                // "wt" truncates an existing document instead of appending to it.
+                context.contentResolver.openOutputStream(uri, "wt")?.use { output ->
+                    output.write(requestBytes)
+                    output.flush()
+                } ?: throw IllegalStateException("امکان نوشتن فایل در محل انتخاب‌شده وجود ندارد.")
+
+                // Read the saved document back: never report success for a blank/partial file.
+                val savedBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("فایل ذخیره شد اما امکان بررسی دوباره آن وجود ندارد.")
+                if (savedBytes.isEmpty()) throw IllegalStateException("فایل درخواست خالی ذخیره شده است؛ محل دیگری را انتخاب کنید.")
+                val savedJson = JSONObject(String(savedBytes, Charsets.UTF_8))
+                val savedDeviceId = savedJson.optString("deviceId")
+                if (savedDeviceId.length < 20 ||
+                    savedJson.optString("productId") != "ghasoor-ramz" ||
+                    savedJson.optString("applicationId") != context.packageName
+                ) {
+                    throw IllegalStateException("محتوای فایل ذخیره‌شده ناقص یا نامعتبر است.")
+                }
+                message = "درخواست دستگاه با موفقیت ذخیره و بررسی شد (" + savedBytes.size + " بایت). فایل را برای فروشنده ارسال کنید."
             } catch (e: Exception) { message = e.localizedMessage ?: "ساخت فایل درخواست ناموفق بود." }
         }
     }
