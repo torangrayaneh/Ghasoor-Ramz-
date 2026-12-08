@@ -132,6 +132,11 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = android.graphics.Color.rgb(11, 18, 32)
         window.navigationBarColor = android.graphics.Color.rgb(11, 18, 32)
+        // Prevent screenshots, screen recording and sensitive previews in Recents.
+        window.setFlags(
+            android.view.WindowManager.LayoutParams.FLAG_SECURE,
+            android.view.WindowManager.LayoutParams.FLAG_SECURE
+        )
         setContent { VaultTheme { VaultApp(this) } }
     }
 
@@ -1631,7 +1636,7 @@ private fun VaultApp(activity: MainActivity) {
                 Text("برنامه‌نویس: kasra yarahmadi")
                 Text("ایمیل: torangrayaneh@gmail.com", color = Cream)
                 Text("نسخه ۲.۱ — اسکن دقیق‌تر کارت، جستجو و کپی سریع", color = Muted)
-                Text("همه پردازش‌ها محلی و بدون نیاز به اینترنت انجام می‌شود.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                Text("اطلاعات گاوصندوق روی دستگاه و به‌صورت رمزگذاری‌شده نگهداری می‌شود. برای یافتن سایت و لوگوی سرویس‌ها، فقط نام سرویس یا دامنه عمومی درخواست می‌شود؛ رمزها و اطلاعات حساب ارسال نمی‌شوند.", color = Muted, style = MaterialTheme.typography.bodySmall)
             } },
             confirmButton = { TextButton(onClick = { showAbout = false }) { Text("بستن") } })
     }
