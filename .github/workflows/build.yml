@@ -10,6 +10,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Bundle verified Persian OCR model and Iranian bank logos
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/assets/tessdata app/src/main/res/drawable-nodpi
+          curl -L --fail --silent --show-error \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/fas.traineddata \
+            -o app/src/main/assets/tessdata/fas.traineddata
+          test "$(git hash-object app/src/main/assets/tessdata/fas.traineddata)" = "1a17ee02076107e73abd15d2038389150c8f824f"
+          for bank in eghtesad-novin melli sepah mellat keshavarzi maskan post pasargad parsian refah saderat shahr gardeshgari ayandeh iran-zamin mehr-iran sarmayeh tejarat karafarin sina saman dey khavarmianeh tosee-saderat tosee-taavon sanat-madan; do
+            drawable="bank_${bank//-/_}"
+            curl -L --fail --silent --show-error \
+              "https://raw.githubusercontent.com/mehrnet/IranianBanks/main/logos/png/64x64/${bank}.png" \
+              -o "app/src/main/res/drawable-nodpi/${drawable}.png"
+          done
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -17,14 +32,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
-      - name: Extract v3 source
-        run: |
-          unzip -q GhasoorRamz-v3-source.zip -d source
       - name: Prepare signing key
         env:
           KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$KS" ]; then
+          set -euo pipefail
+          if [ -n "${KS:-}" ]; then
             echo "$KS" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "ANDROID_STORE_PASSWORD=${{ secrets.ANDROID_STORE_PASSWORD }}" >> "$GITHUB_ENV"
             echo "ANDROID_KEY_ALIAS=${{ secrets.ANDROID_KEY_ALIAS }}" >> "$GITHUB_ENV"
@@ -35,12 +48,12 @@ jobs:
             echo "ANDROID_KEY_ALIAS=androiddebugkey" >> "$GITHUB_ENV"
             echo "ANDROID_KEY_PASSWORD=android" >> "$GITHUB_ENV"
           fi
-          echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
-      - name: Build release APK
-        working-directory: source/GhasoorRamz
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+      - name: Build release APK from current repository source
         run: gradle :app:assembleRelease --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: Ghasoor-Ramz-v3-release-apk
-          path: source/GhasoorRamz/app/build/outputs/apk/release/*.apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+          retention-days: 90
