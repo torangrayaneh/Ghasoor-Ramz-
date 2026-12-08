@@ -1772,20 +1772,20 @@ private fun VaultApp(activity: MainActivity) {
                     modifier = Modifier.heightIn(max = 290.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(title, { title = it }, label = { Text("عنوان؛ مثلاً بانک ملت") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(title, { title = it },
+                        label = { Text(if (category == "بانک و کارت بانکی") "عنوان؛ مثلاً بانک ملت" else "نام سرویس؛ مثلاً Gmail یا Instagram") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth())
                     var expanded by remember { mutableStateOf(false) }
-                    Box {
-                        OutlinedButton(onClick = { expanded = true }) { Text(category) }
-                        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                            listOf(
-                                "بانک و کارت بانکی",
-                                "اپلیکیشن و شبکه اجتماعی",
-                                "ایمیل",
-                                "وب‌سایت و سرویس آنلاین",
-                                "یادداشت امن",
-                                "سایر"
-                            ).forEach {
-                                DropdownMenuItem(text = { Text(it) }, onClick = { category = it; expanded = false })
+                    if (tab == VaultTab.HOME || editing != null) {
+                        Box {
+                            OutlinedButton(onClick = { expanded = true }) { Text(category) }
+                            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                val options = if (tab == VaultTab.BANKS) listOf("بانک و کارت بانکی")
+                                    else if (tab == VaultTab.APPS) listOf("اپلیکیشن و شبکه اجتماعی", "ایمیل", "وب‌سایت و سرویس آنلاین", "یادداشت امن", "سایر")
+                                    else listOf("بانک و کارت بانکی", "اپلیکیشن و شبکه اجتماعی", "ایمیل", "وب‌سایت و سرویس آنلاین", "یادداشت امن", "سایر")
+                                options.forEach { option ->
+                                    DropdownMenuItem(text = { Text(option) }, onClick = { category = option; expanded = false })
+                                }
                             }
                         }
                     }
@@ -1907,10 +1907,19 @@ private fun VaultApp(activity: MainActivity) {
                             )
                         }
                     } else {
-                        OutlinedTextField(username, { username = it }, label = { Text("نام کاربری / شناسه") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(secret, { secret = it }, label = { Text("رمز یا اطلاعات محرمانه") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(username, { value ->
+                            username = value
+                            if (title.isBlank() || title == editing?.title) detectServiceBrand(value, website)?.let { title = it.displayName }
+                        }, label = { Text("ایمیل / نام کاربری / شناسه") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(secret, { secret = it }, label = { Text("رمز عبور") },
+                            visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(website, { value ->
+                            website = value
+                            if (title.isBlank() || title == editing?.title) detectServiceBrand(username, value)?.let { title = it.displayName }
+                        }, label = { Text("آدرس وب‌سایت (اختیاری)") },
+                            placeholder = { Text("مثلاً https://mail.google.com") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
-                    OutlinedTextField(note, { note = it }, label = { Text("یادداشت") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(note, { note = it }, label = { Text("توضیحات (اختیاری)") }, modifier = Modifier.fillMaxWidth())
                 }
             },
             confirmButton = {
@@ -1934,7 +1943,8 @@ private fun VaultApp(activity: MainActivity) {
                             cardNumber = cardNumber, cardHolder = cardHolder, cvv2 = cvv2,
                             expiry = expiry, iban = iban, bankName = resolvedBankName, cardBackPhoto = cardBackPhoto,
                             cardPin1 = cardPin1, cardPin2 = cardPin2,
-                            mobileBankPassword = mobileBankPassword, internetBankPassword = internetBankPassword
+                            mobileBankPassword = mobileBankPassword, internetBankPassword = internetBankPassword,
+                            website = if (isBankCard) "" else website
                         ) else old.copy(
                             title = savedTitle, category = category, username = savedUsername,
                             secret = secret, note = note, updatedAt = System.currentTimeMillis(), cardPhoto = cardPhoto,
@@ -1942,6 +1952,7 @@ private fun VaultApp(activity: MainActivity) {
                             expiry = expiry, iban = iban, bankName = resolvedBankName, cardBackPhoto = cardBackPhoto,
                             cardPin1 = cardPin1, cardPin2 = cardPin2,
                             mobileBankPassword = mobileBankPassword, internetBankPassword = internetBankPassword,
+                            website = if (isBankCard) "" else website,
                             history = if (secret != old.secret && secret.isNotBlank()) old.history + old.secret else old.history
                         )
                         try {
