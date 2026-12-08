@@ -118,52 +118,58 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
                 // The issuer parses the request with JSON.parse; the file must
                 // contain the JSON object only, without headers or extra text.
                 val requestBytes = requestText.toByteArray(Charsets.UTF_8)
-                // Use the Storage Access Framework's truncate-and-write mode. Some
-                // document providers create a zero-byte placeholder for "wt"; rwt
-                // through a file descriptor is more reliable and guarantees truncation.
-                var writeFailure: Exception? = null
+                // Prefer the standard SAF output stream. Several Android document
+                // providers return a zero-byte placeholder for file-descriptor writes.
+                // "wt" explicitly truncates an existing document before writing.
+                var writeError: Exception? = null
                 try {
-                    val descriptor = context.contentResolver.openFileDescriptor(uri, "rwt")
+                    val output = context.contentResolver.openOutputStream(uri, "wt")
                         ?: throw IllegalStateException("امکان بازکردن فایل برای نوشتن وجود ندارد.")
-                    descriptor.use { pfd ->
-                        java.io.FileOutputStream(pfd.fileDescriptor).use { output ->
-                            output.write(requestBytes)
-                            output.flush()
-                            output.fd.sync()
-                        }
+                    output.use { stream ->
+                        stream.write(requestBytes)
+                        stream.flush()
                     }
                 } catch (e: Exception) {
-                    writeFailure = e
-                    // Fallback for cloud/document providers that do not implement rwt.
+                    writeError = e
+                    // Provider fallback: use a truncating read/write descriptor.
                     try {
-                        context.contentResolver.openOutputStream(uri, "w")?.use { output ->
-                            output.write(requestBytes)
-                            output.flush()
-                        } ?: throw IllegalStateException("امکان نوشتن فایل در محل انتخاب‌شده وجود ندارد.")
-                        writeFailure = null
+                        val descriptor = context.contentResolver.openFileDescriptor(uri, "rwt")
+                            ?: throw IllegalStateException("امکان بازکردن فایل برای نوشتن وجود ندارد.")
+                        descriptor.use { pfd ->
+                            java.io.FileOutputStream(pfd.fileDescriptor).use { stream ->
+                                stream.write(requestBytes)
+                                stream.flush()
+                                stream.fd.sync()
+                            }
+                        }
                     } catch (fallback: Exception) {
                         throw IllegalStateException(
-                            "نوشتن فایل درخواست ناموفق بود: ${fallback.localizedMessage ?: writeFailure?.localizedMessage ?: "خطای ذخیره‌سازی"}",
+                            "نوشتن فایل درخواست ناموفق بود: ${fallback.localizedMessage ?: writeError?.localizedMessage ?: "خطای ذخیره‌سازی"}",
                             fallback
                         )
                     }
                 }
 
-                // Read the saved document back: never report success for a blank/partial file.
+                // Reopen and validate the actual saved document. Never show success
+                // unless every required field is present and the complete JSON parses.
                 val savedBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                     ?: throw IllegalStateException("فایل ذخیره شد اما امکان بررسی دوباره آن وجود ندارد.")
-                if (savedBytes.isEmpty()) throw IllegalStateException("فایل درخواست خالی ذخیره شده است؛ محل دیگری را انتخاب کنید.")
-                val savedText = String(savedBytes, Charsets.UTF_8)
-                val jsonStart = savedText.indexOf('{')
-                val jsonEnd = savedText.lastIndexOf('}')
-                if (jsonStart != 0 || jsonEnd != savedText.lastIndex) throw IllegalStateException("فایل باید فقط شامل اطلاعات JSON درخواست باشد.")
-                val savedJson = JSONObject(savedText)
+                if (savedBytes.size != requestBytes.size || !savedBytes.contentEquals(requestBytes)) {
+                    throw IllegalStateException("حجم فایل ذخیره‌شده با اطلاعات درخواست برابر نیست؛ فایل صفر یا ناقص است. محل ذخیره را روی حافظه داخلی گوشی انتخاب کنید.")
+                }
+                val savedJson = try {
+                    JSONObject(String(savedBytes, Charsets.UTF_8))
+                } catch (_: Exception) {
+                    throw IllegalStateException("محتوای فایل درخواست JSON معتبر نیست؛ فایل ارسال نشود.")
+                }
                 val savedDeviceId = savedJson.optString("deviceId")
                 if (savedDeviceId.length < 20 ||
+                    savedJson.optString("requestId").isBlank() ||
+                    savedJson.optInt("schemaVersion") != 1 ||
                     savedJson.optString("productId") != "ghasoor-ramz" ||
                     savedJson.optString("applicationId") != context.packageName
                 ) {
-                    throw IllegalStateException("محتوای فایل ذخیره‌شده ناقص یا نامعتبر است.")
+                    throw IllegalStateException("محتوای فایل ذخیره‌شده ناقص یا نامعتبر است؛ فایل ارسال نشود.")
                 }
                 message = "درخواست دستگاه با موفقیت ذخیره و بررسی شد (" + savedBytes.size + " بایت). فایل را برای فروشنده ارسال کنید."
             } catch (e: Exception) { message = e.localizedMessage ?: "ساخت فایل درخواست ناموفق بود." }
