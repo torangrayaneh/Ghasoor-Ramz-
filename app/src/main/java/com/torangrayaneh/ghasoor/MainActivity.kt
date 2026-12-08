@@ -1082,8 +1082,6 @@ private enum class VaultTab(val title: String) {
 @Composable
 private fun VaultApp(activity: MainActivity) {
     val store = remember { VaultStore(activity) }
-    val licenseManager = remember { LicenseManager(activity) }
-    var licenseActive by remember { mutableStateOf(licenseManager.isLicensed()) }
     var hasMaster by remember { mutableStateOf(store.hasMaster()) }
     var unlocked by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
@@ -1249,9 +1247,7 @@ private fun VaultApp(activity: MainActivity) {
         cameraErrorMessage = "اسکن آفلاین کارت فعال شد؛ تصویر روی گوشی پردازش می‌شود."
         launchLegacyCamera()
     }
-    if (!licenseActive) {
-        LicenseActivationScreen(licenseManager = licenseManager, onActivated = { licenseActive = true })
-    } else if (!unlocked) {
+    if (!unlocked) {
         Box(Modifier.fillMaxSize().background(Navy).padding(24.dp), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Surface(shape = RoundedCornerShape(28.dp), color = Panel, modifier = Modifier.size(104.dp)) {
@@ -1377,17 +1373,6 @@ private fun VaultApp(activity: MainActivity) {
                             }
                         }
                         Spacer(Modifier.height(12.dp))
-                        VaultCard {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.VerifiedUser, null, tint = Gold, modifier = Modifier.size(28.dp))
-                                Spacer(Modifier.width(10.dp))
-                                Column {
-                                    Text("مجوز دائمی فعال", color = Cream, fontWeight = FontWeight.Bold)
-                                    Text("اختصاصی برای یک دستگاه • قابل استفاده بدون اینترنت", color = Muted, style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
                         Text("دسترسی سریع", color = Cream, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
