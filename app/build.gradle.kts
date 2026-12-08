@@ -12,8 +12,8 @@ android {
         applicationId = "com.torangrayaneh.ghasoor"
         minSdk = 23
         targetSdk = 35
-        versionCode = 14
-        versionName = "2.3"
+        versionCode = 15
+        versionName = "2.4"
         // The target Poco handset uses ARM; omit emulator-only x86 binaries to keep the APK compact.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -71,6 +71,9 @@ dependencies {
     implementation("com.google.mlkit:text-recognition:16.0.1")
     // Offline Persian-script OCR used for Iranian cardholder names and back-side digits.
     implementation("com.rmtheis:tess-two:9.0.0")
+    // OOXML workbook styling and Office Agile file encryption.
+    implementation("org.apache.poi:poi-ooxml:5.4.1")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.80")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
