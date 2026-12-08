@@ -4,37 +4,31 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
+import java.security.KeyFactory
 import java.security.KeyStore
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
-import java.security.KeyFactory
 import javax.crypto.KeyGenerator
 import javax.crypto.Mac
 
-/**
- * Lifetime, single-device license verifier.
- * The app contains only the public key. The RSA private key must remain on the licensing server.
- * A hardware-backed Android Keystore HMAC key creates a non-exportable device binding.
- */
 class LicenseManager(context: Context) {
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences("ghasoor_license", Context.MODE_PRIVATE)
@@ -49,49 +43,24 @@ class LicenseManager(context: Context) {
         } catch (_: Exception) { false }
     }
 
-    suspend fun activate(activationCode: String): String = withContext(Dispatchers.IO) {
-        val baseUrl = BuildConfig.LICENSE_API_URL.trim().trimEnd('/')
-        require(baseUrl.startsWith("https://")) {
-            "سرویس فعال‌سازی هنوز پیکربندی نشده است؛ نشانی امن سرور باید در نسخه انتشار تنظیم شود."
-        }
-        val cleanCode = activationCode.trim().uppercase()
-        require(cleanCode.matches(Regex("GR-[A-F0-9-]{16,40}"))) { "کد خرید معتبر نیست." }
+    fun createDeviceRequest(): String = JSONObject()
+        .put("productId", productId)
+        .put("deviceId", deviceId())
+        .put("appVersion", BuildConfig.VERSION_NAME)
+        .put("requestCreatedAt", System.currentTimeMillis())
+        .toString(2)
 
-        val connection = (URL("$baseUrl/v1/activate").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 15000
-            readTimeout = 20000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            setRequestProperty("Accept", "application/json")
-        }
-        try {
-            val request = JSONObject()
-                .put("productId", productId)
-                .put("activationCode", cleanCode)
-                .put("deviceId", deviceId())
-                .put("appVersion", BuildConfig.VERSION_NAME)
-            connection.outputStream.use { it.write(request.toString().toByteArray(Charsets.UTF_8)) }
-            val status = connection.responseCode
-            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            val response = try { JSONObject(body) } catch (_: Exception) {
-                throw IllegalStateException("پاسخ سرور فعال‌سازی قابل خواندن نیست.")
-            }
-            if (status !in 200..299) {
-                throw IllegalStateException(response.optString("error", "فعال‌سازی انجام نشد."))
-            }
-            val payload = response.getString("payload")
-            val signature = response.getString("signature")
-            if (verifyAndRead(payload, signature) == null) {
-                throw SecurityException("گواهی مجوز معتبر نیست یا برای این دستگاه صادر نشده است.")
-            }
-            prefs.edit().putString("license_payload", payload)
-                .putString("license_signature", signature).commit()
-            "مجوز دائمی با موفقیت فعال شد."
-        } finally {
-            connection.disconnect()
-        }
+    fun importLicense(fileBytes: ByteArray): String {
+        require(fileBytes.size in 2..16_384) { "فایل مجوز خالی یا بیش از حد بزرگ است." }
+        val certificate = JSONObject(String(fileBytes, Charsets.UTF_8))
+        val payload = certificate.getString("payload")
+        val signature = certificate.getString("signature")
+        val license = verifyAndRead(payload, signature)
+            ?: throw SecurityException("امضای مجوز معتبر نیست یا این مجوز برای دستگاه دیگری صادر شده است.")
+        prefs.edit().putString("license_payload", payload)
+            .putString("license_signature", signature).commit()
+        val licenseId = license.optString("licenseId")
+        "مجوز مادام‌العمر با موفقیت فعال شد. کد مجوز: \${licenseId.take(8)}"
     }
 
     private fun verifyAndRead(payloadEncoded: String, signatureEncoded: String): JSONObject? {
@@ -109,7 +78,9 @@ class LicenseManager(context: Context) {
         if (data.optString("licenseType") != "lifetime") return null
         if (data.optInt("maxDevices", 0) != 1) return null
         if (data.optString("deviceId") != deviceId()) return null
-        if (data.optLong("issuedAt", 0L) <= 0L) return null
+        if (data.optString("licenseId").isBlank()) return null
+        val issuedAt = data.optLong("issuedAt", 0L)
+        if (issuedAt <= 0L || issuedAt > System.currentTimeMillis() + 86_400_000L) return null
         return data
     }
 
@@ -117,12 +88,9 @@ class LicenseManager(context: Context) {
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         if (!keyStore.containsAlias(keyAlias)) {
             val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, "AndroidKeyStore")
-            generator.init(
-                KeyGenParameterSpec.Builder(
-                    keyAlias,
-                    KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY
-                ).setDigests(KeyProperties.DIGEST_SHA256).build()
-            )
+            generator.init(KeyGenParameterSpec.Builder(
+                keyAlias, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY
+            ).setDigests(KeyProperties.DIGEST_SHA256).build())
             generator.generateKey()
         }
         val secretKey = keyStore.getKey(keyAlias, null)
@@ -133,22 +101,43 @@ class LicenseManager(context: Context) {
     }
 
     companion object {
-        // RSA public key only. Never place LICENSE_PRIVATE_KEY on Android or in Git.
-        private const val PUBLIC_KEY_B64 = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtH1af2yCs9czVThbJZEP0Wl7KYB5htfQx0N2QHZaObnRk7jBd7/MHGM4dAqO6+gtgm7v5Mu2AwPZuKjvwDIBCgzoTbrg5XbKyBIj/a50l8w4xNjmWY3UQ6Fp3a4zs0X+Eg+uhjQE5LJAl1ZKA6Q7U7i/WoNZlOux7WZpSoCr1Rnfv9QBa8Bt2gBpEx02RS9Ki8ppsG5ezyhpPEKYHRP5XpzUIfFpBqW//sHtWa40EH+N10yuLq5R4DtVHIZ+k7w1FiZa7Bx0VTq9eR0k/xa0BcrJY7NrRPN3VllN2DjNkAv8gTnehoPk6foAvvKPLbdqHbld+FwncXlsjhstp0u5rQIDAQAB"
+        private const val PUBLIC_KEY_B64 = "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAz4YaSa93x8BxRYjy1Oy1WM0x3uS1El0u+6QIafagW7szmXg3gLzRZnFlUksoJzdDixX+dPGqQGMdNsNMEa8iUGn8qHMvkJT/jytDH4ko+LhK1/EjnAsK/lVu2vdc94+/8twDjyB936Ib4o/zCH8umvMnqQKa73rILDwMwg5PgunLpVnbXTf24aeyCwYCMifY5DT3URhObIoVRtaJmWAZqS753qH9mqD8+m4DLddF4yhflERMkxaON5FaF2Phrz/uuryVlsPGMfwBHlrPe2+Ra2yrGpO4of3IwRjj8ggonH+yHM505J18F3Zlwf+dPfFlrQpYyYciJcJOFGJ0lzisWKqc5yit7UxPzIoRxWcZRLx4C4/4bqHkr0RfGh+mUpGonuFx5GZJz4mqp58ZYh+e6us5ViqZnJdppiPt7E5cVHyqg8Yp31q2r3cDdPviMHFbzkXbd3a3PJQbhxili8N84scZ7cApJxm0htihFn/KOwBkmCcKkN8yUIYAzjco1LgpAgMBAAE="
     }
 }
 
 @Composable
 fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> Unit) {
-    var code by remember { mutableStateOf("") }
+    val context = LocalContext.current
     var message by remember { mutableStateOf("") }
     var working by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
 
-    Box(
-        Modifier.fillMaxSize().background(Color(0xFF0B1220)).padding(24.dp),
-        contentAlignment = Alignment.Center
-    ) {
+    val createRequest = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use {
+                    it.write(licenseManager.createDeviceRequest().toByteArray(Charsets.UTF_8))
+                } ?: throw IllegalStateException("ذخیره فایل درخواست انجام نشد.")
+                message = "فایل درخواست ساخته شد؛ آن را برای فروشنده ارسال کنید."
+            } catch (e: Exception) { message = e.localizedMessage ?: "ساخت فایل درخواست ناموفق بود." }
+        }
+    }
+    val openLicense = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            working = true
+            try {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("خواندن فایل مجوز ممکن نشد.")
+                message = licenseManager.importLicense(bytes)
+                onActivated()
+            } catch (e: Exception) {
+                message = e.localizedMessage ?: "فایل مجوز معتبر نیست."
+            } finally { working = false }
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Color(0xFF0B1220)).padding(24.dp), contentAlignment = Alignment.Center) {
         Column(
             modifier = Modifier.fillMaxWidth().background(Color(0xFF151F30), RoundedCornerShape(24.dp)).padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -157,46 +146,32 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
             Icon(Icons.Filled.Shield, null, tint = Color(0xFFD6B36A), modifier = Modifier.size(58.dp))
             Text("مجوز استفاده از گاوصندوق", color = Color(0xFFF4F0E6), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text(
-                "این نسخه با خرید دائمی و فقط برای یک دستگاه فعال می‌شود. پس از فعال‌سازی، برای استفاده روزمره به اینترنت نیاز ندارید.",
+                "خرید مادام‌العمر برای یک دستگاه. برای فعال‌سازی اینترنت لازم نیست؛ ابتدا فایل درخواست دستگاه را بسازید و برای فروشنده بفرستید.",
                 color = Color(0xFF9AA8BC), style = MaterialTheme.typography.bodyMedium
             )
-            OutlinedTextField(
-                value = code,
-                onValueChange = { code = it.uppercase(); message = "" },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("کد فعال‌سازی خرید") },
-                placeholder = { Text("GR-XXXX-XXXX-XXXX-XXXX-XXXX") },
-                singleLine = true,
-                enabled = !working
-            )
-            if (message.isNotBlank()) {
-                Text(message, color = if (message.contains("موفق")) Color(0xFFD6B36A) else MaterialTheme.colorScheme.error)
-            }
             Button(
-                onClick = {
-                    working = true
-                    message = ""
-                    scope.launch {
-                        try {
-                            message = licenseManager.activate(code)
-                            onActivated()
-                        } catch (e: Exception) {
-                            message = e.message ?: "فعال‌سازی انجام نشد؛ اتصال اینترنت را بررسی کنید."
-                        } finally { working = false }
-                    }
-                },
-                enabled = !working && code.isNotBlank(),
-                modifier = Modifier.fillMaxWidth(),
+                onClick = { createRequest.launch("GhasoorRamz-device-request.json") },
+                enabled = !working, modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD6B36A), contentColor = Color(0xFF0B1220))
             ) {
-                if (working) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                else {
-                    Icon(Icons.Filled.VerifiedUser, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("فعال‌سازی مجوز دائمی", fontWeight = FontWeight.Bold)
-                }
+                Icon(Icons.Filled.FileDownload, null)
+                Spacer(Modifier.width(8.dp))
+                Text("۱. ساخت فایل درخواست دستگاه", fontWeight = FontWeight.Bold)
             }
-            Text("هر کد فقط یک‌بار و برای یک دستگاه صادر می‌شود. برای تعویض گوشی با پشتیبانی تماس بگیرید.", color = Color(0xFF9AA8BC), style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(
+                onClick = { openLicense.launch(arrayOf("*/*")) },
+                enabled = !working, modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Filled.FileOpen, null)
+                Spacer(Modifier.width(8.dp))
+                Text("۲. انتخاب و وارد کردن فایل مجوز")
+            }
+            if (working) CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+            if (message.isNotBlank()) Text(message, color = if (message.contains("موفق") || message.contains("ساخته شد")) Color(0xFFD6B36A) else MaterialTheme.colorScheme.error)
+            Text(
+                "پس از تأیید فایل امضاشده، برنامه برای همیشه روی همین گوشی و بدون اینترنت فعال می‌ماند. تعویض گوشی نیازمند صدور مجوز جدید است.",
+                color = Color(0xFF9AA8BC), style = MaterialTheme.typography.bodySmall
+            )
         }
     }
 }
