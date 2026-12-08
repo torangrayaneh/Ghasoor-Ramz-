@@ -70,6 +70,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import androidx.exifinterface.media.ExifInterface
+import java.security.Security
+import org.bouncycastle.jce.provider.BouncyCastleProvider
+import org.apache.poi.poifs.crypt.EncryptionInfo
+import org.apache.poi.poifs.crypt.EncryptionMode
+import org.apache.poi.poifs.filesystem.POIFSFileSystem
+import org.apache.poi.xssf.usermodel.XSSFWorkbook
+import org.apache.poi.ss.usermodel.*
+import org.apache.poi.ss.util.CellRangeAddress
 import org.opencv.android.OpenCVLoader
 import org.opencv.core.Core
 import org.opencv.core.Mat
@@ -427,39 +435,102 @@ details{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}summar
 @media(max-width:600px){body{padding:12px}.hero{padding:18px}.entry{padding:13px}header{display:block}section{grid-template-columns:1fr}}
 @media print{body{background:#fff;color:#111;padding:0}.hero,.entry{background:#fff;color:#111;border-color:#aaa}.field{background:#f7f7f7;border-color:#ddd}.value,.secret,h2{color:#111}.label{color:#555}}
 </style></head><body><main><div class="hero"><h1>گزارش گاوصندوق رمز من</h1><p class="meta">تاریخ تهیه: ${xmlEscape(date(System.currentTimeMillis()))} | تعداد موارد: ${entries.size}</p></div>
-<div class="warning">این فایل شامل رمزها و اطلاعات محرمانه است و رمزگذاری نشده؛ فقط در محل امن نگهداری کنید و برای دیگران ارسال نکنید.</div>
+<div class="warning">این فایل با رمز اصلی برنامه رمزگذاری شده است؛ فقط در محل امن نگهداری کنید.</div>
 ${cards.ifBlank { "<article class=\"entry\">موردی برای نمایش ثبت نشده است.</article>" }}<footer>گزارش تولیدشده توسط گاوصندوق رمز من</footer></main></body></html>"""
     return ("\uFEFF$html").toByteArray(Charsets.UTF_8)
 }
 
-private fun buildExcelReport(entries: List<VaultEntry>): ByteArray {
-    val headers = listOf("عنوان", "دسته‌بندی", "نام بانک", "شماره کارت", "نام صاحب کارت", "رمز اول کارت", "رمز دوم کارت", "رمز همراه‌بانک", "رمز اینترنت‌بانک", "CVV2", "تاریخ انقضا", "شماره شبا", "نام کاربری / شناسه", "رمز عبور / اطلاعات محرمانه", "وب‌سایت", "یادداشت", "سوابق رمز", "آخرین بروزرسانی")
-    val rows = listOf(headers) + entries.map { e ->
-        listOf(e.title,e.category,e.bankName,e.cardNumber.ifBlank { e.username },e.cardHolder,e.cardPin1,e.cardPin2,e.mobileBankPassword,e.internetBankPassword,e.cvv2,e.expiry,e.iban,e.username,e.secret,e.website,e.note,e.history.joinToString("، "),date(e.updatedAt))
-    }
-    val sheetRows = rows.mapIndexed { ri, row ->
-        val cells = row.mapIndexed { ci, value ->
-            val ref = "${('A'.code + ci).toChar()}${ri + 1}"
-            val safe = xmlEscape(if (ri == 0) value else safeSpreadsheetText(value))
-            """<c r="$ref" t="inlineStr"><is><t xml:space="preserve">$safe</t></is></c>"""
-        }.joinToString("")
-        """<row r="${ri + 1}">$cells</row>"""
-    }.joinToString("")
-    val sheet = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView showGridLines="0"/></sheetViews><sheetData>$sheetRows</sheetData></worksheet>"""
-    val workbook = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="گزارش گاوصندوق" sheetId="1" r:id="rId1"/></sheets></workbook>"""
-    val contentTypes = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"""
-    val rootRels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"""
-    val workbookRels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"""
-    val output = ByteArrayOutputStream()
-    java.util.zip.ZipOutputStream(output).use { zip ->
-        fun add(name: String, content: String) { zip.putNextEntry(java.util.zip.ZipEntry(name)); zip.write(content.toByteArray(Charsets.UTF_8)); zip.closeEntry() }
-        add("[Content_Types].xml",contentTypes); add("_rels/.rels",rootRels); add("xl/workbook.xml",workbook)
-        add("xl/_rels/workbook.xml.rels",workbookRels); add("xl/worksheets/sheet1.xml",sheet)
-    }
-    return output.toByteArray()
+private fun buildProtectedHtmlReport(entries: List<VaultEntry>, password: String): ByteArray {
+    require(password.length >= 6) { "رمز اصلی معتبر نیست." }
+    val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+    val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+    val spec = PBEKeySpec(password.toCharArray(), salt, 210_000, 256)
+    val keyBytes = try { SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded } finally { spec.clearPassword() }
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+    val encrypted = cipher.doFinal(String(buildHtmlReport(entries), Charsets.UTF_8).toByteArray(Charsets.UTF_8))
+    val shell = """<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>گزارش قفل‌شده گاوصندوق رمز من</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1220;color:#f4f0e6;font:16px Tahoma,Arial,sans-serif;padding:20px;box-sizing:border-box}.gate{width:min(440px,100%);box-sizing:border-box;background:#151f30;border:1px solid #6d572b;border-radius:20px;padding:24px;text-align:center}h1{color:#d6b36a;font-size:22px}p{color:#aab5c5;line-height:1.8}input{width:100%;box-sizing:border-box;padding:14px;border:1px solid #52627a;border-radius:10px;background:#0b1220;color:#fff;font-size:16px;margin:12px 0}button{width:100%;padding:14px;border:0;border-radius:10px;background:#d6b36a;color:#0b1220;font-weight:bold;font-size:16px}#error{color:#ff8585;min-height:24px}</style></head><body><main class="gate"><h1>گاوصندوق رمز من</h1><p>این گزارش با رمز اصلی برنامه رمزگذاری شده است. برای مشاهده، رمز اصلی را وارد کنید.</p><input id="pw" type="password" autocomplete="current-password" placeholder="رمز اصلی برنامه"><button id="open">باز کردن گزارش</button><p id="error" role="alert"></p><noscript>برای باز کردن این گزارش، JavaScript باید فعال باشد.</noscript></main>
+<script>
+const salt=Uint8Array.from(atob("${Base64.encodeToString(salt, Base64.NO_WRAP)}"),c=>c.charCodeAt(0));
+const iv=Uint8Array.from(atob("${Base64.encodeToString(iv, Base64.NO_WRAP)}"),c=>c.charCodeAt(0));
+const payload=Uint8Array.from(atob("${Base64.encodeToString(encrypted, Base64.NO_WRAP)}"),c=>c.charCodeAt(0));
+async function unlock(){const button=document.getElementById("open"),error=document.getElementById("error"),password=document.getElementById("pw").value;if(!password){error.textContent="رمز اصلی را وارد کنید.";return;}button.disabled=true;error.textContent="در حال بررسی رمز...";try{if(!window.crypto||!crypto.subtle)throw new Error("مرورگر از رمزگشایی امن پشتیبانی نمی‌کند؛ فایل را با Chrome یا Edge باز کنید.");const material=await crypto.subtle.importKey("raw",new TextEncoder().encode(password),"PBKDF2",false,["deriveKey"]);const key=await crypto.subtle.deriveKey({name:"PBKDF2",salt:salt,iterations:210000,hash:"SHA-256"},material,{name:"AES-GCM",length:256},false,["decrypt"]);const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:iv},key,payload);const html=new TextDecoder().decode(plain);document.open();document.write(html);document.close();}catch(e){error.textContent=e&&e.name==="OperationError"?"رمز واردشده صحیح نیست.":(e.message||"بازکردن گزارش ناموفق بود.");button.disabled=false;}}
+document.getElementById("open").addEventListener("click",unlock);document.getElementById("pw").addEventListener("keydown",e=>{if(e.key==="Enter")unlock();});
+</script></body></html>"""
+    return shell.toByteArray(Charsets.UTF_8)
 }
 
-/**
+private fun buildExcelReport(entries: List<VaultEntry>, password: String): ByteArray {
+    require(password.length >= 6) { "رمز اصلی معتبر نیست." }
+    val headers = listOf("عنوان", "دسته‌بندی", "نام بانک", "شماره کارت", "نام صاحب کارت",
+        "رمز اول کارت", "رمز دوم کارت", "رمز همراه‌بانک", "رمز اینترنت‌بانک", "CVV2",
+        "تاریخ انقضا", "شماره شبا", "نام کاربری / شناسه", "رمز عبور / اطلاعات محرمانه",
+        "وب‌سایت", "یادداشت", "سوابق رمز", "آخرین بروزرسانی")
+    val workbook = XSSFWorkbook()
+    try {
+        val sheet = workbook.createSheet("گزارش گاوصندوق")
+        sheet.isRightToLeft = true
+        sheet.createFreezePane(0, 1)
+        sheet.setAutoFilter(CellRangeAddress(0, entries.size, 0, headers.lastIndex))
+        sheet.printSetup.landscape = true
+        sheet.printSetup.fitWidth = 1
+        sheet.printSetup.fitHeight = 0
+        sheet.fitToPage = true
+        sheet.setRepeatingRows(CellRangeAddress.valueOf("1:1"))
+        val headerFont = workbook.createFont().apply { bold = true; color = IndexedColors.WHITE.index; fontHeightInPoints = 11 }
+        val headerStyle = workbook.createCellStyle().apply {
+            setFont(headerFont); fillForegroundColor = IndexedColors.DARK_BLUE.index
+            fillPattern = FillPatternType.SOLID_FOREGROUND; alignment = HorizontalAlignment.CENTER
+            verticalAlignment = VerticalAlignment.CENTER; wrapText = true
+            borderBottom = BorderStyle.MEDIUM; bottomBorderColor = IndexedColors.GOLD.index
+            borderTop = BorderStyle.THIN; borderLeft = BorderStyle.THIN; borderRight = BorderStyle.THIN
+        }
+        val bodyFont = workbook.createFont().apply { color = IndexedColors.DARK_BLUE.index; fontHeightInPoints = 10 }
+        val bodyStyle = workbook.createCellStyle().apply {
+            setFont(bodyFont); alignment = HorizontalAlignment.RIGHT; verticalAlignment = VerticalAlignment.CENTER
+            wrapText = true; borderBottom = BorderStyle.THIN
+            bottomBorderColor = IndexedColors.GREY_25_PERCENT.index
+            borderLeft = BorderStyle.THIN; borderRight = BorderStyle.THIN
+        }
+        val alternateStyle = workbook.createCellStyle().apply {
+            cloneStyleFrom(bodyStyle); fillForegroundColor = IndexedColors.LIGHT_YELLOW.index
+            fillPattern = FillPatternType.SOLID_FOREGROUND
+        }
+        val header = sheet.createRow(0); header.heightInPoints = 34f
+        headers.forEachIndexed { index, value -> header.createCell(index, CellType.STRING).apply { setCellValue(value); cellStyle = headerStyle } }
+        entries.forEachIndexed { rowIndex, e ->
+            val isBank = e.category == "بانک و کارت بانکی"
+            val values = listOf(e.title, e.category, e.bankName,
+                if (isBank) e.cardNumber.ifBlank { e.username } else "", e.cardHolder,
+                e.cardPin1, e.cardPin2, e.mobileBankPassword, e.internetBankPassword,
+                e.cvv2, e.expiry, e.iban, if (isBank) "" else e.username,
+                e.secret, e.website, e.note, e.history.joinToString("، "), date(e.updatedAt))
+            val row = sheet.createRow(rowIndex + 1); row.heightInPoints = 32f
+            values.forEachIndexed { columnIndex, value ->
+                row.createCell(columnIndex, CellType.STRING).apply {
+                    setCellValue(value); cellStyle = if (rowIndex % 2 == 0) bodyStyle else alternateStyle
+                }
+            }
+        }
+        intArrayOf(24,22,22,24,24,18,18,20,20,12,16,28,24,30,28,36,36,22)
+            .forEachIndexed { index, width -> sheet.setColumnWidth(index, width * 256) }
+        sheet.setZoom(80)
+        val plainOutput = ByteArrayOutputStream()
+        workbook.write(plainOutput)
+        val plainXlsx = plainOutput.toByteArray()
+        Security.addProvider(BouncyCastleProvider())
+        val encryptedOutput = ByteArrayOutputStream()
+        POIFSFileSystem().use { fs ->
+            val encryptionInfo = EncryptionInfo(EncryptionMode.agile)
+            val encryptor = encryptionInfo.encryptor
+            encryptor.confirmPassword(password)
+            encryptor.getDataStream(fs).use { encryptedStream -> encryptedStream.write(plainXlsx); encryptedStream.flush() }
+            fs.writeFilesystem(encryptedOutput)
+        }
+        return encryptedOutput.toByteArray()
+    } finally { workbook.close() }
+}/**
  * Detects the largest plausible four-corner document contour and rectifies it
  * locally. Returns null when a reliable quadrilateral cannot be found.
  * No Google Play Services or network access is used.
@@ -1388,7 +1459,7 @@ private fun VaultApp(activity: MainActivity) {
                                 Button(onClick = {
                                     authenticateBackup("تأیید اثر انگشت برای خروجی HTML") {
                                         try {
-                                            pendingReport = buildHtmlReport(entries)
+                                            pendingReport = buildProtectedHtmlReport(entries, sessionBackupPassword)
                                             val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                                                 addCategory(Intent.CATEGORY_OPENABLE)
                                                 type = "text/html"
@@ -1406,7 +1477,7 @@ private fun VaultApp(activity: MainActivity) {
                                 OutlinedButton(onClick = {
                                     authenticateBackup("تأیید اثر انگشت برای خروجی Excel") {
                                         try {
-                                            pendingReport = buildExcelReport(entries)
+                                            pendingReport = buildExcelReport(entries, sessionBackupPassword)
                                             val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                                                 addCategory(Intent.CATEGORY_OPENABLE)
                                                 type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
