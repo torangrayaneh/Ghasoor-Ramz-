@@ -372,6 +372,11 @@ private fun detectServiceBrand(username: String, website: String = ""): ServiceB
         "github.com" in source || "github" in source -> ServiceBrand("GitHub", "GH", Color(0xFF6E5494))
         "linkedin.com" in source || "linkedin" in source -> ServiceBrand("LinkedIn", "in", Color(0xFF0A66C2))
         "netflix.com" in source || "netflix" in source -> ServiceBrand("Netflix", "N", Color(0xFFE50914))
+        "youtube.com" in source || "youtube" in source -> ServiceBrand("YouTube", "▶", Color(0xFFFF0033))
+        "x.com" in source || "twitter.com" in source || "twitter" in source -> ServiceBrand("X", "𝕏", Color(0xFFB8B8B8))
+        "tiktok.com" in source || "tiktok" in source -> ServiceBrand("TikTok", "♪", Color(0xFF25F4EE))
+        "discord.com" in source || "discord" in source -> ServiceBrand("Discord", "D", Color(0xFF5865F2))
+        "microsoft.com" in source || "microsoft" in source -> ServiceBrand("Microsoft", "⊞", Color(0xFF00A4EF))
         else -> null
     }
 }
