@@ -53,8 +53,6 @@ jobs:
           echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
           echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
       - name: Build release APK from current repository source
-        env:
-          LICENSE_API_URL: ${{ secrets.LICENSE_API_URL }}
         run: gradle :app:assembleRelease --no-daemon
       - name: Verify release signature and checksum
         run: |
