@@ -73,6 +73,18 @@ private fun ensureSigningKey(): String {
     return actualPublicKey
 }
 
+private fun decodeSmsRequest(message: String): ByteArray {
+    val normalized = message.trim().replace("\\s".toRegex(), "")
+    require(normalized.startsWith("GR-REQ:")) { "متن پیامک باید با GR-REQ: شروع شود." }
+    val encoded = normalized.removePrefix("GR-REQ:")
+    require(encoded.length in 20..4000) { "طول درخواست پیامکی معتبر نیست." }
+    return try {
+        Base64.decode(encoded, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+    } catch (_: Exception) {
+        throw IllegalArgumentException("متن درخواست پیامکی قابل رمزگشایی نیست؛ متن کامل پیامک را کپی کنید.")
+    }
+}
+
 private fun parseRequestDocument(requestBytes: ByteArray): JSONObject {
     require(requestBytes.isNotEmpty() && requestBytes.size <= 64 * 1024) { "فایل درخواست خالی یا بیش از حد بزرگ است." }
     val raw = String(requestBytes, Charsets.UTF_8)
@@ -133,6 +145,8 @@ private fun IssuerScreen() {
     var publicKey by remember { mutableStateOf("") }
     var keyMatchesVault by remember { mutableStateOf(false) }
     var pendingLicense by remember { mutableStateOf<ByteArray?>(null) }
+    var smsRequest by remember { mutableStateOf("") }
+    var activationCode by remember { mutableStateOf("") }
     var outputName by remember { mutableStateOf("GhasoorRamz-license.grlicense") }
     val requestPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -140,6 +154,7 @@ private fun IssuerScreen() {
                 val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                     ?: error("خواندن فایل درخواست ممکن نشد.")
                 pendingLicense = issueLicense(bytes, customer)
+                activationCode = "GR1:" + Base64.encodeToString(pendingLicense!!, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
                 val req = parseRequestDocument(bytes)
                 outputName = "GhasoorRamz-${req.optString("requestId").take(8)}.grlicense"
                 message = "درخواست معتبر است؛ مجوز آماده ذخیره‌سازی است."
@@ -251,6 +266,40 @@ private fun IssuerScreen() {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("۲. صدور مجوز مشتری", color = Gold, fontWeight = FontWeight.Bold)
                     OutlinedTextField(value = customer, onValueChange = { customer = it }, label = { Text("نام مشتری (اختیاری)") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        value = smsRequest,
+                        onValueChange = { smsRequest = it },
+                        label = { Text("متن پیامک درخواست مشتری (GR-REQ)") },
+                        modifier = Modifier.fillMaxWidth(), minLines = 3
+                    )
+                    Button(
+                        onClick = {
+                            try {
+                                require(publicKey.isNotBlank() && keyMatchesVault) { "کلید فروشنده با نسخه اصلی گاوصندوق تطبیق ندارد." }
+                                val requestBytes = decodeSmsRequest(smsRequest)
+                                pendingLicense = issueLicense(requestBytes, customer)
+                                activationCode = "GR1:" + Base64.encodeToString(pendingLicense!!, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+                                val req = parseRequestDocument(requestBytes)
+                                outputName = "GhasoorRamz-${req.optString("requestId").take(8)}.grlicense"
+                                message = "درخواست پیامکی تأیید شد؛ کد فعال‌سازی ساخته شد. کد را کامل برای مشتری بفرستید."
+                            } catch (e: Exception) {
+                                pendingLicense = null
+                                activationCode = ""
+                                message = e.localizedMessage ?: "صدور کد از پیامک ناموفق بود."
+                            }
+                        },
+                        enabled = publicKey.isNotBlank() && keyMatchesVault,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("صدور کد فعال‌سازی از پیامک") }
+                    if (activationCode.isNotBlank()) {
+                        OutlinedTextField(
+                            value = activationCode,
+                            onValueChange = { activationCode = it },
+                            label = { Text("کد امضاشده برای ارسال به مشتری") },
+                            modifier = Modifier.fillMaxWidth(), minLines = 4, readOnly = true
+                        )
+                        Text("کد را کامل کپی و برای مشتری پیامک کنید. ممکن است به چند پیامک متوالی تقسیم شود.", color = Color(0xFFFFCC80))
+                    }
                     Button(
                         onClick = {
                             if (publicKey.isBlank()) message = "ابتدا کلید فروشنده را بسازید."
