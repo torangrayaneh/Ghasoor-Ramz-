@@ -132,15 +132,25 @@ private fun IssuerScreen() {
             }
         }
     }
-    val saveLicense = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+    val saveLicense = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val bytes = pendingLicense
         if (uri != null && bytes != null) {
             try {
-                context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
-                    ?: error("ذخیره فایل ممکن نشد.")
+                val output = context.contentResolver.openOutputStream(uri, "wt")
+                    ?: error("مسیر ذخیره‌سازی فایل از طرف گوشی باز نشد. یک پوشه دیگر انتخاب کنید.")
+                output.use {
+                    it.write(bytes)
+                    it.flush()
+                }
                 message = "فایل مجوز با موفقیت ذخیره شد. آن را برای مشتری ارسال کنید."
                 pendingLicense = null
-            } catch (e: Exception) { message = e.localizedMessage ?: "ذخیره مجوز ناموفق بود." }
+            } catch (e: Exception) {
+                message = "خطا در ذخیره فایل: " + (e.localizedMessage ?: e.javaClass.simpleName)
+            }
+        } else if (uri == null) {
+            message = "ذخیره‌سازی لغو شد؛ محل ذخیره فایل را انتخاب کنید."
+        } else {
+            message = "فایل مجوز آماده نیست؛ ابتدا کلید فروشنده و فایل درخواست مشتری را تأیید کنید."
         }
     }
     val savePublicKey = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
@@ -189,8 +199,22 @@ private fun IssuerScreen() {
                     ) {
                         Icon(Icons.Filled.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text("انتخاب فایل درخواست مشتری")
                     }
+                    Text(
+                        when {
+                            publicKey.isBlank() -> "وضعیت: ابتدا کلید فروشنده را بسازید یا بازیابی کنید."
+                            pendingLicense == null -> "وضعیت: کلید آماده است؛ فایل درخواست مشتری را انتخاب کنید."
+                            else -> "وضعیت: مجوز آماده ذخیره‌سازی است."
+                        },
+                        color = if (pendingLicense != null) Gold else Color(0xFFB8C7D9)
+                    )
                     Button(
-                        onClick = { saveLicense.launch(outputName) },
+                        onClick = {
+                            if (pendingLicense == null) {
+                                message = "هنوز مجوزی صادر نشده است؛ ابتدا فایل درخواست معتبر مشتری را انتخاب کنید."
+                            } else {
+                                saveLicense.launch(outputName)
+                            }
+                        },
                         enabled = pendingLicense != null, modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Filled.Save, null); Spacer(Modifier.width(8.dp)); Text("ذخیره فایل مجوز مشتری")
