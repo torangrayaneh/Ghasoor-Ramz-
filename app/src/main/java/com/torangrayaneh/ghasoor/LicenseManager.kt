@@ -56,13 +56,33 @@ class LicenseManager(context: Context) {
 
     fun importLicense(fileBytes: ByteArray): String {
         require(fileBytes.size in 2..16_384) { "فایل مجوز خالی یا بیش از حد بزرگ است." }
-        val certificate = JSONObject(String(fileBytes, Charsets.UTF_8))
-        val payload = certificate.getString("payload")
-        val signature = certificate.getString("signature")
-        val license = verifyAndRead(payload, signature)
-            ?: throw SecurityException("امضای مجوز معتبر نیست یا این مجوز برای دستگاه دیگری صادر شده است.")
-        prefs.edit().putString("license_payload", payload)
+        val raw = String(fileBytes, Charsets.UTF_8).removePrefix("\uFEFF").trim()
+        val certificate = try {
+            JSONObject(raw)
+        } catch (_: Exception) {
+            throw IllegalArgumentException("محتوای فایل JSON معتبر نیست. فایل مجوز صادرشده با پسوند grlicense را انتخاب کنید.")
+        }
+
+        // A customer request is not a license certificate. Explain this explicitly
+        // instead of leaking JSONObject's English "No value for payload" error.
+        if (certificate.has("deviceId") && certificate.has("requestId") &&
+            !certificate.has("payload") && !certificate.has("signature")) {
+            throw IllegalArgumentException("این فایل «درخواست دستگاه» است، نه مجوز. فایل درخواست را برای فروشنده بفرستید و سپس فایل مجوز دریافتی را در این قسمت وارد کنید.")
+        }
+        val payload = certificate.optString("payload", "").trim()
+        val signature = certificate.optString("signature", "").trim()
+        if (payload.isBlank() || signature.isBlank()) {
+            throw IllegalArgumentException("ساختار فایل مجوز ناقص است؛ فیلدهای payload و signature پیدا نشدند. فایل خروجی لایسنس‌ساز را انتخاب کنید.")
+        }
+
+        val license = try {
+            verifyAndRead(payload, signature)
+        } catch (_: Exception) {
+            null
+        } ?: throw SecurityException("امضای مجوز تأیید نشد. ممکن است کلید عمومی فروشنده با کلید داخل برنامه یکسان نباشد یا مجوز برای دستگاه دیگری صادر شده باشد.")
+        val saved = prefs.edit().putString("license_payload", payload)
             .putString("license_signature", signature).commit()
+        if (!saved) throw IllegalStateException("ذخیره مجوز در حافظه برنامه ناموفق بود؛ فضای خالی گوشی را بررسی کنید.")
         val licenseId = license.optString("licenseId")
         return "مجوز مادام‌العمر با موفقیت فعال شد. کد مجوز: ${licenseId.take(8)}"
     }
