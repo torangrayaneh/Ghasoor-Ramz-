@@ -14,8 +14,12 @@
 از پوشه license-server:
 ```bash
 npm install
+cp .env.example .env
+# مقادیر واقعی را در .env قرار دهید
 npm start
 ```
+
+پس از استقرار، پنل فارسی مدیریت فروش در مسیر `/admin` در دسترس است. توکن مدیر را وارد کنید، تعداد کدهای خرید را انتخاب کنید و کدهای صادرشده را امن نگهداری کنید.
 
 متغیرهای محیطی اجباری:
 - `LICENSE_PRIVATE_KEY_PEM`: کلید خصوصی RSA متناظر با کلید عمومی داخل LicenseManager.kt؛ فقط در Secret/Environment سرور.
