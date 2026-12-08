@@ -1,6 +1,8 @@
 package com.torangrayaneh.ghasoor
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.util.Base64
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -52,6 +54,19 @@ class LicenseManager(context: Context) {
             .put("appVersion", BuildConfig.VERSION_NAME)
             .put("requestCreatedAt", System.currentTimeMillis())
             .toString(2)
+    }
+
+    fun importLicenseCode(code: String): String {
+        val normalized = code.trim().replace("\\s".toRegex(), "")
+        require(normalized.startsWith("GR1:")) { "کد فعال‌سازی باید با GR1: شروع شود." }
+        val encoded = normalized.removePrefix("GR1:")
+        require(encoded.length in 20..12_000) { "طول کد فعال‌سازی معتبر نیست." }
+        val bytes = try {
+            Base64.decode(encoded, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        } catch (_: Exception) {
+            throw IllegalArgumentException("کد فعال‌سازی قابل خواندن نیست؛ متن کامل کد را وارد کنید.")
+        }
+        return importLicense(bytes)
     }
 
     fun importLicense(fileBytes: ByteArray): String {
@@ -128,6 +143,7 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
     val context = LocalContext.current
     var message by remember { mutableStateOf("") }
     var working by remember { mutableStateOf(false) }
+    var activationCode by remember { mutableStateOf("") }
 
     val createRequest = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -218,9 +234,50 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
             Icon(Icons.Filled.Shield, null, tint = Color(0xFFD6B36A), modifier = Modifier.size(58.dp))
             Text("مجوز استفاده از گاوصندوق", color = Color(0xFFF4F0E6), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text(
-                "خرید مادام‌العمر برای یک دستگاه. برای فعال‌سازی اینترنت لازم نیست؛ ابتدا فایل درخواست دستگاه را بسازید و برای فروشنده بفرستید.",
+                "درخواست را با سیم‌کارت خودت پیامک کن؛ پس از دریافت کد اختصاصی، آن را همین‌جا وارد کن. فعال‌سازی نهایی آفلاین است.",
                 color = Color(0xFF9AA8BC), style = MaterialTheme.typography.bodyMedium
             )
+            Button(
+                onClick = {
+                    try {
+                        val request = licenseManager.createDeviceRequest()
+                        val encoded = Base64.encodeToString(request.toByteArray(Charsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+                        val body = "GR-REQ:" + encoded
+                        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:09202209190")).putExtra("sms_body", body)
+                        context.startActivity(intent)
+                        message = "پیامک درخواست آماده شد؛ ارسال آن را در برنامه پیامک تأیید کن."
+                    } catch (e: Exception) {
+                        message = e.localizedMessage ?: "ساخت پیامک درخواست ناموفق بود."
+                    }
+                },
+                enabled = !working, modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD6B36A), contentColor = Color(0xFF0B1220))
+            ) {
+                Text("۱. ارسال درخواست فعال‌سازی با پیامک", fontWeight = FontWeight.Bold)
+            }
+            OutlinedTextField(
+                value = activationCode,
+                onValueChange = { activationCode = it },
+                label = { Text("کد فعال‌سازی دریافتی") },
+                placeholder = { Text("GR1:...") },
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 3,
+                enabled = !working
+            )
+            Button(
+                onClick = {
+                    working = true
+                    try {
+                        message = licenseManager.importLicenseCode(activationCode)
+                        activationCode = ""
+                        onActivated()
+                    } catch (e: Exception) {
+                        message = e.localizedMessage ?: "کد فعال‌سازی معتبر نیست."
+                    } finally { working = false }
+                },
+                enabled = !working && activationCode.isNotBlank(),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("۲. ثبت کد و فعال‌سازی آفلاین") }
             Button(
                 onClick = { createRequest.launch("GhasoorRamz-Activation-Request.json") },
                 enabled = !working, modifier = Modifier.fillMaxWidth(),
@@ -228,7 +285,7 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
             ) {
                 Icon(Icons.Filled.FileDownload, null)
                 Spacer(Modifier.width(8.dp))
-                Text("۱. ساخت فایل درخواست دستگاه", fontWeight = FontWeight.Bold)
+                Text("روش جایگزین: ساخت فایل درخواست دستگاه", fontWeight = FontWeight.Bold)
             }
             OutlinedButton(
                 onClick = { openLicense.launch(arrayOf("*/*")) },
@@ -236,7 +293,7 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
             ) {
                 Icon(Icons.Filled.FileOpen, null)
                 Spacer(Modifier.width(8.dp))
-                Text("۲. انتخاب و وارد کردن فایل مجوز")
+                Text("روش جایگزین: انتخاب فایل مجوز")
             }
             if (working) CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
             if (message.isNotBlank()) Text(message, color = if (message.contains("موفق") || message.contains("ساخته شد")) Color(0xFFD6B36A) else MaterialTheme.colorScheme.error)
