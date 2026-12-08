@@ -132,25 +132,36 @@ private fun IssuerScreen() {
             }
         }
     }
-    val saveLicense = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+    val saveLicense = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         val bytes = pendingLicense
         if (uri != null && bytes != null) {
             try {
-                val output = context.contentResolver.openOutputStream(uri, "wt")
-                    ?: error("مسیر ذخیره‌سازی فایل از طرف گوشی باز نشد. یک پوشه دیگر انتخاب کنید.")
-                output.use {
-                    it.write(bytes)
-                    it.flush()
+                require(bytes.isNotEmpty()) { "داده مجوز قبل از ذخیره خالی است؛ درخواست مشتری را دوباره انتخاب کنید." }
+                val parsed = JSONObject(String(bytes, Charsets.UTF_8))
+                require(parsed.optString("payload").isNotBlank() && parsed.optString("signature").isNotBlank()) {
+                    "ساختار مجوز ناقص است؛ payload یا امضای دیجیتال وجود ندارد."
                 }
+                // Use a truncating descriptor and sync it before closing.
+                val descriptor = context.contentResolver.openFileDescriptor(uri, "rwt")
+                    ?: error("فایل برای نوشتن باز نشد؛ حافظه یا پوشه دیگری را انتخاب کنید.")
+                java.io.FileOutputStream(descriptor.fileDescriptor).use { output ->
+                    output.write(bytes)
+                    output.flush()
+                    output.fd.sync()
+                }
+                descriptor.close()
                 val check = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    ?: error("فایل نوشته شد اما امکان بررسی محتوای آن وجود ندارد.")
-                require(check.contentEquals(bytes) && check.isNotEmpty()) {
-                    "فایل مجوز خالی یا ناقص ذخیره شده است؛ حافظه یا پوشه دیگری را انتخاب کنید."
+                    ?: error("فایل نوشته شد اما امکان بازخوانی آن وجود ندارد.")
+                require(check.isNotEmpty()) { "بررسی پس از ذخیره نشان داد فایل صفر بایت است؛ پوشه دیگری را انتخاب کنید." }
+                require(check.contentEquals(bytes)) { "محتوای فایل پس از ذخیره با مجوز اصلی برابر نیست؛ فایل ارسال نشود." }
+                val verified = JSONObject(String(check, Charsets.UTF_8))
+                require(verified.optString("payload").isNotBlank() && verified.optString("signature").isNotBlank()) {
+                    "فایل ذخیره‌شده فاقد اطلاعات امضا است؛ فایل ارسال نشود."
                 }
-                message = "فایل مجوز با موفقیت ذخیره و بررسی شد (" + check.size + " بایت). آن را برای مشتری ارسال کنید."
+                message = "فایل مجوز سالم ذخیره و دوباره‌خوانی شد (" + check.size + " بایت). فایل را برای مشتری ارسال کنید."
                 pendingLicense = null
             } catch (e: Exception) {
-                message = "خطا در ذخیره فایل: " + (e.localizedMessage ?: e.javaClass.simpleName)
+                message = "ذخیره مجوز تأیید نشد: " + (e.localizedMessage ?: e.javaClass.simpleName)
             }
         } else if (uri == null) {
             message = "ذخیره‌سازی لغو شد؛ محل ذخیره فایل را انتخاب کنید."
