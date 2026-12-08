@@ -1093,6 +1093,7 @@ private fun VaultApp(activity: MainActivity) {
     var backupMessage by remember { mutableStateOf("") }
     var pendingBackup by remember { mutableStateOf<ByteArray?>(null) }
     var pendingReport by remember { mutableStateOf<ByteArray?>(null) }
+    DisposableEffect(activity) {
         activity.documentResultCallback = { requestCode: Int, uri: Uri? ->
             try {
                 if (uri != null && requestCode == 1301) {
