@@ -57,7 +57,7 @@ class LicenseManager(context: Context) {
         prefs.edit().putString("license_payload", payload)
             .putString("license_signature", signature).commit()
         val licenseId = license.optString("licenseId")
-        "مجوز مادام‌العمر با موفقیت فعال شد. کد مجوز: \${licenseId.take(8)}"
+        return "مجوز مادام‌العمر با موفقیت فعال شد. کد مجوز: ${licenseId.take(8)}"
     }
 
     private fun verifyAndRead(payloadEncoded: String, signatureEncoded: String): JSONObject? {
