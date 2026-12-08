@@ -110,12 +110,13 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
     var working by remember { mutableStateOf(false) }
 
     val createRequest = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
+        ActivityResultContracts.CreateDocument("text/plain")
     ) { uri ->
         if (uri != null) {
             try {
                 val requestText = licenseManager.createDeviceRequest()
-                val requestBytes = requestText.toByteArray(Charsets.UTF_8)
+                val customerDocument = "درخواست فعال‌سازی گاوصندوق رمز من\n================================\nاین فایل را بدون تغییر برای فروشنده ارسال کنید.\n\nاطلاعات فنی درخواست:\n--------------------\n" + requestText + "\n\nراهنما: همین فایل را از طریق پیام‌رسان یا ایمیل برای فروشنده بفرستید.\n"
+                val requestBytes = customerDocument.toByteArray(Charsets.UTF_8)
                 // "wt" truncates an existing document instead of appending to it.
                 context.contentResolver.openOutputStream(uri, "wt")?.use { output ->
                     output.write(requestBytes)
@@ -126,7 +127,11 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
                 val savedBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                     ?: throw IllegalStateException("فایل ذخیره شد اما امکان بررسی دوباره آن وجود ندارد.")
                 if (savedBytes.isEmpty()) throw IllegalStateException("فایل درخواست خالی ذخیره شده است؛ محل دیگری را انتخاب کنید.")
-                val savedJson = JSONObject(String(savedBytes, Charsets.UTF_8))
+                val savedText = String(savedBytes, Charsets.UTF_8)
+                val jsonStart = savedText.indexOf('{')
+                val jsonEnd = savedText.lastIndexOf('}')
+                if (jsonStart < 0 || jsonEnd <= jsonStart) throw IllegalStateException("بخش اطلاعات فنی در فایل ذخیره‌شده پیدا نشد.")
+                val savedJson = JSONObject(savedText.substring(jsonStart, jsonEnd + 1))
                 val savedDeviceId = savedJson.optString("deviceId")
                 if (savedDeviceId.length < 20 ||
                     savedJson.optString("productId") != "ghasoor-ramz" ||
@@ -165,7 +170,7 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
                 color = Color(0xFF9AA8BC), style = MaterialTheme.typography.bodyMedium
             )
             Button(
-                onClick = { createRequest.launch("GhasoorRamz-device-request.json") },
+                onClick = { createRequest.launch("GhasoorRamz-Activation-Request.txt") },
                 enabled = !working, modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD6B36A), contentColor = Color(0xFF0B1220))
             ) {
