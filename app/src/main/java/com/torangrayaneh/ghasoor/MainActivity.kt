@@ -353,6 +353,50 @@ private class VaultStore(private val activity: FragmentActivity) {
 
 }
 
+private data class ServiceBrand(val displayName: String, val monogram: String, val color: Color)
+
+private fun detectServiceBrand(username: String, website: String = ""): ServiceBrand? {
+    val source = (username + " " + website).lowercase(Locale.ROOT)
+    return when {
+        "gmail.com" in source || "googlemail.com" in source || "google" in source ->
+            ServiceBrand("Gmail", "M", Color(0xFFEA4335))
+        "hotmail." in source || "outlook." in source || "live.com" in source || "microsoft" in source ->
+            ServiceBrand("Outlook", "O", Color(0xFF1686D9))
+        "yahoo." in source || "yahoo" in source -> ServiceBrand("Yahoo", "Y!", Color(0xFF6001D2))
+        "icloud." in source || "apple.com" in source -> ServiceBrand("iCloud", "i", Color(0xFF9CA3AF))
+        "instagram.com" in source || "instagram" in source -> ServiceBrand("Instagram", "◎", Color(0xFFE1306C))
+        "facebook.com" in source || "facebook" in source -> ServiceBrand("Facebook", "f", Color(0xFF1877F2))
+        "telegram.org" in source || "t.me" in source || "telegram" in source -> ServiceBrand("Telegram", "➤", Color(0xFF229ED9))
+        "whatsapp.com" in source || "whatsapp" in source -> ServiceBrand("WhatsApp", "◉", Color(0xFF25D366))
+        "github.com" in source || "github" in source -> ServiceBrand("GitHub", "GH", Color(0xFF6E5494))
+        "linkedin.com" in source || "linkedin" in source -> ServiceBrand("LinkedIn", "in", Color(0xFF0A66C2))
+        "netflix.com" in source || "netflix" in source -> ServiceBrand("Netflix", "N", Color(0xFFE50914))
+        else -> null
+    }
+}
+
+@Composable
+private fun ServiceBrandMark(entry: VaultEntry, size: androidx.compose.ui.unit.Dp) {
+    val brand = remember(entry.title, entry.username, entry.website) {
+        detectServiceBrand(entry.title + " " + entry.username, entry.website)
+    }
+    val tint = brand?.color ?: Gold
+    Surface(
+        modifier = Modifier.size(size),
+        shape = RoundedCornerShape(11.dp),
+        color = tint.copy(alpha = 0.16f),
+        border = androidx.compose.foundation.BorderStroke(1.dp, tint.copy(alpha = 0.45f))
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                brand?.monogram ?: entry.title.trim().take(1).uppercase(Locale.ROOT).ifBlank { "•" },
+                color = tint, fontWeight = FontWeight.ExtraBold,
+                style = MaterialTheme.typography.titleMedium
+            )
+        }
+    }
+}
+
 private fun xmlEscape(value: String): String = value
     .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     .replace("\"", "&quot;").replace("'", "&apos;")
@@ -1319,7 +1363,7 @@ private fun VaultApp(activity: MainActivity) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Metric("کل موارد", entries.size.toString())
                                     Metric("بانک‌ها", entries.count { it.category == "بانک و کارت بانکی" }.toString())
-                                    Metric("برنامه‌ها", entries.count { it.category == "اپلیکیشن و شبکه اجتماعی" }.toString())
+                                    Metric("برنامه‌ها", entries.count { it.category != "بانک و کارت بانکی" }.toString())
                                 }
                             }
                         }
@@ -1965,7 +2009,7 @@ private fun VaultApp(activity: MainActivity) {
                             }
                             showAdd = false
                             editing = null
-                            Toast.makeText(activity, "اطلاعات کارت با موفقیت ذخیره شد.", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(activity, if (isBankCard) "اطلاعات کارت با موفقیت ذخیره شد." else "حساب کاربری با موفقیت ذخیره شد.", Toast.LENGTH_SHORT).show()
                         } catch (e: Exception) {
                             Toast.makeText(activity, "ذخیره ناموفق بود: ${e.localizedMessage ?: "خطای حافظه"}", Toast.LENGTH_LONG).show()
                         }
