@@ -1,9 +1,8 @@
 package com.torangrayaneh.ghasoor
 
 import android.content.Context
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -23,11 +22,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 import java.security.KeyFactory
-import java.security.KeyStore
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
-import javax.crypto.KeyGenerator
-import javax.crypto.Mac
+import java.security.MessageDigest
 
 class LicenseManager(context: Context) {
     private val app = context.applicationContext
@@ -84,19 +81,13 @@ class LicenseManager(context: Context) {
         return data
     }
 
+    // ANDROID_ID is stable across reinstall for the same app signing key/user/device (Android 8+).
+    // It avoids invalidating a lifetime license merely because the app was reinstalled.
     private fun deviceId(): String {
-        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        if (!keyStore.containsAlias(keyAlias)) {
-            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, "AndroidKeyStore")
-            generator.init(KeyGenParameterSpec.Builder(
-                keyAlias, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY
-            ).setDigests(KeyProperties.DIGEST_SHA256).build())
-            generator.generateKey()
-        }
-        val secretKey = keyStore.getKey(keyAlias, null)
-        val mac = Mac.getInstance("HmacSHA256")
-        mac.init(secretKey)
-        val digest = mac.doFinal("com.torangrayaneh.ghasoor|license-device-v1".toByteArray(Charsets.UTF_8))
+        val androidId = Settings.Secure.getString(app.contentResolver, Settings.Secure.ANDROID_ID)
+            ?: throw IllegalStateException("شناسه امن دستگاه در دسترس نیست.")
+        val input = "$productId|com.torangrayaneh.ghasoor|$androidId"
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
         return Base64.encodeToString(digest, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
     }
 
