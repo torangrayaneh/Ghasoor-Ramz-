@@ -36,6 +36,7 @@ import javax.security.auth.x500.X500Principal
 private const val KEY_ALIAS = "ghasoor_license_issuer_rsa_v1"
 private const val PRODUCT_ID = "ghasoor-ramz"
 private const val EXPECTED_APP_ID = "com.torangrayaneh.ghasoor"
+private const val EXPECTED_PUBLIC_KEY_B64 = "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAl4SyOKVUQ2GF4mwzXMMh8JTk7RfGdkiRC6zZ53pxZS1FADwFKnhPLqAUiU2QyQiSJ8HzRo8WPhKTaOAkOBYDIDU3Tr++JRbQ7wHgdGENlqXE8tzcevPYa+rSZaAwZpZwiA9TYM0xJUWIDfjJ6hWiQTepf7j2fM38e2EBEmFYNhAEVe/kTA2Ta1nPtNUdAl3rDealKsPOeoD1z4JCsNGSKViDj5TXSySUWseWSJpIYkZFs9WXUmV3djyLc2XXBPWqDT3IZG+abB+HqLEzPPXKm/KMj6VrHhf2GGDW/IWfwxsNTi91VHwyTltgrYhgHtj/3UEFdJ5X9gZgGyxxjc7q4AhYUvn6DnCErzQLBuuNyxRddNKi6D/ntKPmc/5ILbVMUnhvuBNy6yFCqrdPrsaIL2I3KvzKFgvM8mm5hGXaNSDFcO+oQjErVZkKO5Kp0bXxUvaHEPSEyN11Eq0meBQBby7fsFGaHp5QRh2ONxOcAozFxc9jZYVcbdw18zwqeHorAgMBAAE="
 private val Ink = Color(0xFF0B1220)
 private val Panel = Color(0xFF172235)
 private val Gold = Color(0xFFD6B36A)
@@ -68,7 +69,11 @@ private fun ensureSigningKey(): String {
         generator.generateKeyPair()
     }
     val cert = ks.getCertificate(KEY_ALIAS) ?: error("کلید امضا در گوشی ساخته نشد.")
-    return Base64.encodeToString(cert.publicKey.encoded, Base64.NO_WRAP)
+    val actualPublicKey = Base64.encodeToString(cert.publicKey.encoded, Base64.NO_WRAP)
+    require(actualPublicKey == EXPECTED_PUBLIC_KEY_B64) {
+        "کلید فروشنده با کلید برنامه اصلی یکسان نیست. هیچ مجوزی صادر نشد. از همان گوشی و همان نصب قبلی لایسنس‌ساز استفاده کنید؛ برنامه یا داده‌های آن را حذف نکنید."
+    }
+    return actualPublicKey
 }
 
 private fun parseRequestDocument(requestBytes: ByteArray): JSONObject {
@@ -103,9 +108,15 @@ private fun issueLicense(requestBytes: ByteArray, customerName: String): ByteArr
     val signer = Signature.getInstance("SHA256withRSA")
     signer.initSign(keyStore().getKey(KEY_ALIAS, null) as java.security.PrivateKey)
     signer.update(payload)
+    val signatureBytes = signer.sign()
+    // Verify immediately with the exact public key embedded in the vault app.
+    val verifier = Signature.getInstance("SHA256withRSA")
+    verifier.initVerify(keyStore().getCertificate(KEY_ALIAS).publicKey)
+    verifier.update(payload)
+    require(verifier.verify(signatureBytes)) { "بررسی داخلی امضای RSA ناموفق بود؛ فایل مجوز صادر نشد." }
     val certificate = JSONObject()
         .put("payload", Base64.encodeToString(payload, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING))
-        .put("signature", Base64.encodeToString(signer.sign(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING))
+        .put("signature", Base64.encodeToString(signatureBytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING))
     return certificate.toString(2).toByteArray(Charsets.UTF_8)
 }
 
