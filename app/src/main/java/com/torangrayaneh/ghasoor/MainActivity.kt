@@ -387,20 +387,13 @@ private fun ServiceBrandMark(entry: VaultEntry, size: androidx.compose.ui.unit.D
         detectServiceBrand(entry.title + " " + entry.username, entry.website)
     }
     val tint = brand?.color ?: Gold
-    Surface(
-        modifier = Modifier.size(size),
-        shape = RoundedCornerShape(11.dp),
-        color = tint.copy(alpha = 0.16f),
-        border = androidx.compose.foundation.BorderStroke(1.dp, tint.copy(alpha = 0.45f))
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                brand?.monogram ?: entry.title.trim().take(1).uppercase(Locale.ROOT).ifBlank { "•" },
-                color = tint, fontWeight = FontWeight.ExtraBold,
-                style = MaterialTheme.typography.titleMedium
-            )
-        }
-    }
+    ServiceLogo(
+        serviceName = entry.title,
+        website = entry.website,
+        size = size,
+        fallbackText = brand?.monogram ?: entry.title.trim().take(1).uppercase(Locale.ROOT).ifBlank { "•" },
+        fallbackColor = tint
+    )
 }
 
 private fun xmlEscape(value: String): String = value
@@ -1862,18 +1855,14 @@ private fun VaultApp(activity: MainActivity) {
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Surface(
-                                        modifier = Modifier.size(38.dp),
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = (selectedBrand?.color ?: Gold).copy(alpha = 0.18f)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                selectedBrand?.monogram ?: "⋯",
-                                                color = selectedBrand?.color ?: Gold,
-                                                fontWeight = FontWeight.ExtraBold
-                                            )
-                                        }
+                                    Box(Modifier.size(38.dp)) {
+                                        ServiceLogo(
+                                            selectedService,
+                                            serviceWebsiteFor(selectedService),
+                                            38.dp,
+                                            selectedBrand?.monogram ?: "⋯",
+                                            selectedBrand?.color ?: Gold
+                                        )
                                     }
                                     Text(
                                         selectedService,
@@ -1896,14 +1885,14 @@ private fun VaultApp(activity: MainActivity) {
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                                             ) {
-                                                Surface(
-                                                    modifier = Modifier.size(32.dp),
-                                                    shape = RoundedCornerShape(9.dp),
-                                                    color = (brand?.color ?: Gold).copy(alpha = 0.18f)
-                                                ) {
-                                                    Box(contentAlignment = Alignment.Center) {
-                                                        Text(brand?.monogram ?: "⋯", color = brand?.color ?: Gold, fontWeight = FontWeight.Bold)
-                                                    }
+                                                Box(Modifier.size(32.dp)) {
+                                                    ServiceLogo(
+                                                        service,
+                                                        serviceWebsiteFor(service),
+                                                        32.dp,
+                                                        brand?.monogram ?: "⋯",
+                                                        brand?.color ?: Gold
+                                                    )
                                                 }
                                                 Text(service, color = Cream)
                                             }
