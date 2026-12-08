@@ -117,11 +117,36 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
                 val requestText = licenseManager.createDeviceRequest()
                 val customerDocument = "درخواست فعال‌سازی گاوصندوق رمز من\n================================\nاین فایل را بدون تغییر برای فروشنده ارسال کنید.\n\nاطلاعات فنی درخواست:\n--------------------\n" + requestText + "\n\nراهنما: همین فایل را از طریق پیام‌رسان یا ایمیل برای فروشنده بفرستید.\n"
                 val requestBytes = customerDocument.toByteArray(Charsets.UTF_8)
-                // "wt" truncates an existing document instead of appending to it.
-                context.contentResolver.openOutputStream(uri, "wt")?.use { output ->
-                    output.write(requestBytes)
-                    output.flush()
-                } ?: throw IllegalStateException("امکان نوشتن فایل در محل انتخاب‌شده وجود ندارد.")
+                // Use the Storage Access Framework's truncate-and-write mode. Some
+                // document providers create a zero-byte placeholder for "wt"; rwt
+                // through a file descriptor is more reliable and guarantees truncation.
+                var writeFailure: Exception? = null
+                try {
+                    val descriptor = context.contentResolver.openFileDescriptor(uri, "rwt")
+                        ?: throw IllegalStateException("امکان بازکردن فایل برای نوشتن وجود ندارد.")
+                    descriptor.use { pfd ->
+                        java.io.FileOutputStream(pfd.fileDescriptor).use { output ->
+                            output.write(requestBytes)
+                            output.flush()
+                            output.fd.sync()
+                        }
+                    }
+                } catch (e: Exception) {
+                    writeFailure = e
+                    // Fallback for cloud/document providers that do not implement rwt.
+                    try {
+                        context.contentResolver.openOutputStream(uri, "w")?.use { output ->
+                            output.write(requestBytes)
+                            output.flush()
+                        } ?: throw IllegalStateException("امکان نوشتن فایل در محل انتخاب‌شده وجود ندارد.")
+                        writeFailure = null
+                    } catch (fallback: Exception) {
+                        throw IllegalStateException(
+                            "نوشتن فایل درخواست ناموفق بود: ${fallback.localizedMessage ?: writeFailure?.localizedMessage ?: "خطای ذخیره‌سازی"}",
+                            fallback
+                        )
+                    }
+                }
 
                 // Read the saved document back: never report success for a blank/partial file.
                 val savedBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
