@@ -126,8 +126,6 @@ data class VaultEntry(
 )
 
 class MainActivity : FragmentActivity() {
-    var cameraResultCallback: ((Boolean) -> Unit)? = null
-    var cameraPermissionResultCallback: ((Boolean) -> Unit)? = null
     var documentResultCallback: ((Int, Uri?) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -142,22 +140,10 @@ class MainActivity : FragmentActivity() {
         setContent { VaultTheme { VaultApp(this) } }
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 1202) {
-            cameraPermissionResultCallback?.invoke(
-                grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
-            )
-            cameraPermissionResultCallback = null
-        }
-    }
-
     @Deprecated("Legacy camera activity result callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 1201) {
-            cameraResultCallback?.invoke(resultCode == android.app.Activity.RESULT_OK)
-        } else if (requestCode == 1301 || requestCode == 1302 || requestCode == 1303 || requestCode == 1304) {
+        if (requestCode == 1301 || requestCode == 1302 || requestCode == 1303 || requestCode == 1304) {
             documentResultCallback?.invoke(requestCode, if (resultCode == RESULT_OK) data?.data else null)
         }
     }
@@ -1100,65 +1086,13 @@ private fun VaultApp(activity: MainActivity) {
     var confirmMasterInput by remember { mutableStateOf("") }
     var changePasswordMessage by remember { mutableStateOf("") }
     val context = LocalContext.current
-    var cameraFile by remember { mutableStateOf<File?>(null) }
     var latestCardPhoto by remember { mutableStateOf<String?>(null) }
     var cameraErrorMessage by remember { mutableStateOf("") }
-    var pendingManualCrop by remember { mutableStateOf<Bitmap?>(null) }
     var showBackupDialog by remember { mutableStateOf(false) }
     var sessionBackupPassword by remember { mutableStateOf("") }
     var backupMessage by remember { mutableStateOf("") }
     var pendingBackup by remember { mutableStateOf<ByteArray?>(null) }
     var pendingReport by remember { mutableStateOf<ByteArray?>(null) }
-    val launchLegacyCamera: () -> Unit = {
-        try {
-            val file = File(activity.cacheDir, "card_${System.currentTimeMillis()}.jpg")
-            cameraFile = file
-            val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
-            val intent = Intent("android.media.action.IMAGE_CAPTURE").apply {
-                putExtra("output", uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                clipData = android.content.ClipData.newUri(activity.contentResolver, "card_photo", uri)
-            }
-            cameraErrorMessage = "اسکنر گوگل در دسترس نبود؛ دوربین گوشی باز شد. کارت را کامل داخل کادر بگیرید."
-            if (intent.resolveActivity(activity.packageManager) == null) throw IllegalStateException("برنامه دوربین در گوشی پیدا نشد")
-            activity.startActivityForResult(intent, 1201)
-        } catch (e: Exception) {
-            cameraErrorMessage = "اجرای دوربین ناموفق بود: ${e.localizedMessage ?: "خطای نامشخص"}"
-            cameraFile?.delete(); cameraFile = null
-        }
-    }
-    DisposableEffect(activity) {
-        activity.cameraResultCallback = { success: Boolean ->
-            val file = cameraFile
-            if (success && file != null && file.exists() && file.length() > 0L) {
-                val original = decodeUprightBitmap(file)
-                if (original != null) {
-                    val ratio = minOf(1f, 2400f / maxOf(original.width, original.height))
-                    val resized = if (ratio < 1f) Bitmap.createScaledBitmap(original, (original.width * ratio).toInt(), (original.height * ratio).toInt(), true) else original
-                    // Automatic detection is only a convenience. If it fails, open
-                    // the offline manual four-corner crop instead of blocking the user.
-                    val cropped = try { cropBankCardDocument(resized) } catch (_: Exception) { null }
-                    if (cropped != null) {
-                        val output = ByteArrayOutputStream()
-                        cropped.compress(Bitmap.CompressFormat.JPEG, 96, output)
-                        latestCardPhoto = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
-                        cameraErrorMessage = "کارت برش داده شد."
-                        cropped.recycle()
-                    } else {
-                        pendingManualCrop = resized.copy(Bitmap.Config.ARGB_8888, false)
-                        cameraErrorMessage = "چهار گوشه کارت را در تصویر مشخص کنید؛ عکس کامل ذخیره نمی‌شود."
-                    }
-                    if (resized !== original) resized.recycle()
-                    original.recycle()
-                } else cameraErrorMessage = "خواندن عکس کارت ممکن نشد؛ دوباره عکس بگیرید."
-            } else if (success) {
-                cameraErrorMessage = "دوربین عکس را ذخیره نکرد؛ دوباره تلاش کنید."
-            } else if (file != null && (!file.exists() || file.length() == 0L)) {
-                cameraErrorMessage = "عکسی از دوربین دریافت نشد؛ دوباره تلاش کنید."
-            }
-            file?.delete()
-            cameraFile = null
-        }
         activity.documentResultCallback = { requestCode: Int, uri: Uri? ->
             try {
                 if (uri != null && requestCode == 1301) {
@@ -1211,7 +1145,6 @@ private fun VaultApp(activity: MainActivity) {
             }
         }
         onDispose {
-            activity.cameraResultCallback = null
             activity.documentResultCallback = null
         }
     }
@@ -1242,12 +1175,6 @@ private fun VaultApp(activity: MainActivity) {
                 .setNegativeButtonText("انصراف")
                 .build())
         }
-    }
-    // Fully local capture: phone camera + OpenCV perspective correction/manual crop.
-    // No Google Document Scanner dependency or Google Play Services scanner is used.
-    val launchCamera: () -> Unit = {
-        cameraErrorMessage = "اسکن آفلاین کارت فعال شد؛ تصویر روی گوشی پردازش می‌شود."
-        launchLegacyCamera()
     }
     if (!unlocked) {
         Box(Modifier.fillMaxSize().background(Navy).padding(24.dp), contentAlignment = Alignment.Center) {
@@ -1643,30 +1570,6 @@ private fun VaultApp(activity: MainActivity) {
             confirmButton = { TextButton(onClick = { showAbout = false }) { Text("بستن") } })
     }
 
-    pendingManualCrop?.let { source ->
-        ManualCardCropDialog(
-            source = source,
-            onCancel = {
-                pendingManualCrop = null
-                cameraErrorMessage = "برش کارت لغو شد؛ هیچ تصویری ذخیره نشد."
-            },
-            onConfirm = { points ->
-                val result = manualPerspectiveCrop(source, points)
-                if (result != null) {
-                    val bytes = ByteArrayOutputStream()
-                    result.compress(Bitmap.CompressFormat.JPEG, 94, bytes)
-                    latestCardPhoto = Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
-                    cameraErrorMessage = "برش دستی کارت با موفقیت انجام شد."
-                    result.recycle()
-                } else {
-                    cameraErrorMessage = "برش انجام نشد؛ چهار گوشه را دوباره تنظیم کنید."
-                }
-                source.recycle()
-                pendingManualCrop = null
-            }
-        )
-    }
-
     if (showAdd) {
         var title by remember { mutableStateOf(editing?.title ?: "") }
         val serviceContext = LocalContext.current
@@ -1751,27 +1654,23 @@ private fun VaultApp(activity: MainActivity) {
                                 // checksum/BIN-validated 16-digit PAN or a checksum-valid Iranian
                                 // IBAN before retaining the image. This rejects carpet/table crops
                                 // even when OpenCV finds a convincing rectangular texture.
+                                if (cardNumber.isBlank() && parsed.cardNumber.isNotBlank()) cardNumber = parsed.cardNumber
+                                if (expiry.isBlank() && parsed.expiry.isNotBlank()) expiry = parsed.expiry
+                                if (cvv2.isBlank() && parsed.cvv2.isNotBlank()) cvv2 = parsed.cvv2
+                                if (iban.isBlank() && parsed.iban.isNotBlank()) iban = parsed.iban
+                                if (cardHolder.isBlank() && parsed.cardHolder.isNotBlank()) cardHolder = parsed.cardHolder
+                                val match = detectIranBank(parsed.cardNumber.ifBlank { cardNumber })
+                                if (match != null) {
+                                    bankName = match.name
+                                    if (title.isBlank() || title == editing?.title) title = match.name
+                                }
+                                val found = listOf(parsed.cardNumber, parsed.expiry, parsed.cvv2, parsed.iban, parsed.cardHolder).count { it.isNotBlank() }
                                 val verifiedCard = parsed.cardNumber.isNotBlank() || parsed.iban.isNotBlank()
-                                if (!verifiedCard) {
-                                    cardPhoto = ""
-                                    cameraErrorMessage = "این تصویر کارت بانکی تأیید نشد؛ عکس ذخیره نشد. کارت را کامل و واضح بگیرید یا اطلاعات را دستی وارد کنید."
-                                } else {
-                                    if (cardNumber.isBlank() && parsed.cardNumber.isNotBlank()) cardNumber = parsed.cardNumber
-                                    if (expiry.isBlank() && parsed.expiry.isNotBlank()) expiry = parsed.expiry
-                                    if (cvv2.isBlank() && parsed.cvv2.isNotBlank()) cvv2 = parsed.cvv2
-                                    if (iban.isBlank() && parsed.iban.isNotBlank()) iban = parsed.iban
-                                    if (cardHolder.isBlank() && parsed.cardHolder.isNotBlank()) cardHolder = parsed.cardHolder
-                                    val match = detectIranBank(parsed.cardNumber.ifBlank { cardNumber })
-                                    if (match != null) {
-                                        bankName = match.name
-                                        if (title.isBlank() || title == editing?.title) title = match.name
-                                    }
-                                    val found = listOf(parsed.cardNumber, parsed.expiry, parsed.cvv2, parsed.iban, parsed.cardHolder).count { it.isNotBlank() }
-                                    cameraErrorMessage = when {
-                                        found >= 3 -> "کارت تأیید شد؛ اسکن چندمرحله‌ای انجام شد. اطلاعات استخراج‌شده را بررسی کنید."
-                                        found > 0 -> "کارت تأیید شد؛ بخشی از اطلاعات استخراج شد. موارد خالی را دستی تکمیل کنید."
-                                        else -> "کارت تأیید شد؛ اطلاعات خوانا نبود و می‌توانید دستی وارد کنید."
-                                    }
+                                cameraErrorMessage = when {
+                                    found >= 3 && verifiedCard -> "کارت شناسایی شد؛ اطلاعات استخراج‌شده را پیش از ذخیره بررسی کنید."
+                                    verifiedCard -> "شماره کارت یا شبا شناسایی شد؛ سایر موارد را بررسی یا دستی تکمیل کنید."
+                                    found > 0 -> "چند مقدار از تصویر خوانده شد اما کارت تأیید نشد؛ همه موارد را بررسی و اصلاح کنید."
+                                    else -> "تصویر بارگذاری شد اما اطلاعات خوانا نبود؛ عکس را بررسی و اطلاعات را دستی تکمیل کنید."
                                 }
                                 variants.forEach { if (it !== bitmap && !it.isRecycled) it.recycle() }
                                 if (!bitmap.isRecycled) bitmap.recycle()
