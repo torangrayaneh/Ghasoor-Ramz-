@@ -359,9 +359,9 @@ private data class ServiceBrand(val displayName: String, val monogram: String, v
 private fun detectServiceBrand(username: String, website: String = ""): ServiceBrand? {
     val source = (username + " " + website).lowercase(Locale.ROOT)
     return when {
-        "gmail.com" in source || "googlemail.com" in source || "google" in source ->
+        "gmail.com" in source || "googlemail.com" in source || "gmail" in source || "google" in source ->
             ServiceBrand("Gmail", "M", Color(0xFFEA4335))
-        "hotmail." in source || "outlook." in source || "live.com" in source || "microsoft" in source ->
+        "hotmail." in source || "hotmail" in source || "outlook." in source || "outlook" in source || "live.com" in source || "microsoft" in source ->
             ServiceBrand("Outlook", "O", Color(0xFF1686D9))
         "yahoo." in source || "yahoo" in source -> ServiceBrand("Yahoo", "Y!", Color(0xFF6001D2))
         "icloud." in source || "apple.com" in source -> ServiceBrand("iCloud", "i", Color(0xFF9CA3AF))
