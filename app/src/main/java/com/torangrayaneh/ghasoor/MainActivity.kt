@@ -1932,7 +1932,8 @@ private fun VaultApp(activity: MainActivity) {
                                                     "Discord" -> "https://discord.com"
                                                     else -> ""
                                                 }
-                                                if (website.isBlank()) website = suggestedSite
+                                                // هر سرویس آدرس اختصاصی خودش را دارد؛ با تغییر انتخاب، آدرس قبلی جایگزین می‌شود.
+                                                website = suggestedSite
                                             } else {
                                                 title = if (editing != null && editing?.title !in commonServices) editing?.title.orEmpty() else ""
                                             }
@@ -2083,7 +2084,7 @@ private fun VaultApp(activity: MainActivity) {
                         }
                     } else {
                         OutlinedTextField(username, { username = it },
-                            label = { Text("ایمیل / نام کاربری / شناسه") },
+                            label = { Text("نام کاربری / شناسه") },
                             singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(
                             secret, { secret = it },
