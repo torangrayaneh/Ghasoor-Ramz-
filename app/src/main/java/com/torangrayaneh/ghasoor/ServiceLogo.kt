@@ -112,3 +112,56 @@ internal fun ServiceLogo(
         }
     }
 }
+
+
+internal data class DiscoveredService(val name: String, val website: String)
+
+internal fun loadDiscoveredServices(context: android.content.Context): List<DiscoveredService> =
+    context.getSharedPreferences("service_catalog", android.content.Context.MODE_PRIVATE)
+        .getStringSet("custom_services", emptySet()).orEmpty().mapNotNull { item ->
+            val parts = item.split("|||", limit = 2)
+            if (parts.size == 2 && parts[0].isNotBlank() && parts[1].startsWith("https://"))
+                DiscoveredService(parts[0], parts[1]) else null
+        }.sortedBy { it.name.lowercase() }
+
+internal fun saveDiscoveredService(context: android.content.Context, service: DiscoveredService) {
+    val prefs = context.getSharedPreferences("service_catalog", android.content.Context.MODE_PRIVATE)
+    val all = prefs.getStringSet("custom_services", emptySet()).orEmpty().toMutableSet()
+    all.removeAll { it.substringBefore("|||").equals(service.name, ignoreCase = true) }
+    all.add(service.name + "|||" + service.website)
+    prefs.edit().putStringSet("custom_services", all).apply()
+}
+
+/** Finds a likely official homepage. The user confirms the result before saving it. */
+internal suspend fun discoverServiceWebsite(serviceName: String): String? = withContext(Dispatchers.IO) {
+    val known = mapOf(
+        "trust wallet" to "https://trustwallet.com", "trustwallet" to "https://trustwallet.com",
+        "metamask" to "https://metamask.io", "binance" to "https://www.binance.com",
+        "coinbase" to "https://www.coinbase.com", "signal" to "https://signal.org",
+        "spotify" to "https://www.spotify.com", "zoom" to "https://zoom.us",
+        "dropbox" to "https://www.dropbox.com", "notion" to "https://www.notion.so",
+        "canva" to "https://www.canva.com", "steam" to "https://store.steampowered.com"
+    )
+    known[serviceName.trim().lowercase()]?.let { return@withContext it }
+    runCatching {
+        val query = URLEncoder.encode("$serviceName official website", "UTF-8")
+        val connection = URL("https://html.duckduckgo.com/html/?q=$query").openConnection()
+            as java.net.HttpURLConnection
+        connection.connectTimeout = 7000
+        connection.readTimeout = 7000
+        connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Android) AppleWebKit/537.36 Chrome/120 Safari/537.36")
+        val html = connection.inputStream.bufferedReader().use { it.readText() }
+        connection.disconnect()
+        val href = Regex("""class=["'][^"']*result__a[^"']*["'][^>]*href=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.getOrNull(1) ?: return@runCatching null
+        val decodedHref = href.replace("&amp;", "&")
+        val target = runCatching {
+            val uri = java.net.URI(decodedHref)
+            val uddg = uri.rawQuery?.split("&")?.firstOrNull { it.startsWith("uddg=") }?.substringAfter("uddg=")
+            if (uddg != null) java.net.URLDecoder.decode(uddg, "UTF-8") else decodedHref
+        }.getOrDefault(decodedHref)
+        val host = java.net.URI(target).host?.lowercase()?.removePrefix("www.") ?: return@runCatching null
+        if (!host.contains(".") || host.endsWith(".duckduckgo.com")) return@runCatching null
+        "https://$host"
+    }.getOrNull()
+}
