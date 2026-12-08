@@ -51,7 +51,7 @@ const safeEqual = (a, b) => {
   return aa.length === bb.length && crypto.timingSafeEqual(aa, bb);
 };
 function admin(req, res, next) {
-  const supplied = (req.get("authorization") || "").replace(/^Bearer\\s+/i, "");
+  const supplied = (req.get("authorization") || "").replace(/^Bearer\s+/i, "");
   if (!safeEqual(supplied, ADMIN_TOKEN)) return res.status(401).json({ error: "دسترسی مدیر مجاز نیست." });
   next();
 }
