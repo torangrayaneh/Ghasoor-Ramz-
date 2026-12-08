@@ -1863,7 +1863,7 @@ private fun VaultApp(activity: MainActivity) {
                                     Box(Modifier.size(38.dp)) {
                                         ServiceLogo(
                                             selectedService,
-                                            serviceWebsiteFor(selectedService),
+                                            website.ifBlank { serviceWebsiteFor(selectedService) },
                                             38.dp,
                                             selectedBrand?.monogram ?: "⋯",
                                             selectedBrand?.color ?: Gold
@@ -1893,7 +1893,7 @@ private fun VaultApp(activity: MainActivity) {
                                                 Box(Modifier.size(32.dp)) {
                                                     ServiceLogo(
                                                         service,
-                                                        serviceWebsiteFor(service),
+                                                        (discoveredServices.firstOrNull { it.name.equals(service, true) }?.website ?: serviceWebsiteFor(service)),
                                                         32.dp,
                                                         brand?.monogram ?: "⋯",
                                                         brand?.color ?: Gold
