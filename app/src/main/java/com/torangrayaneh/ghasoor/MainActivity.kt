@@ -114,7 +114,11 @@ data class VaultEntry(
     val expiry: String = "",
     val iban: String = "",
     val bankName: String = "",
-    val cardBackPhoto: String = ""
+    val cardBackPhoto: String = "",
+    val cardPin1: String = "",
+    val cardPin2: String = "",
+    val mobileBankPassword: String = "",
+    val internetBankPassword: String = ""
 )
 
 class MainActivity : FragmentActivity() {
@@ -236,7 +240,8 @@ private class VaultStore(private val activity: FragmentActivity) {
                 o.optString("secret"), o.optString("note"), o.optLong("updatedAt", System.currentTimeMillis()),
                 (0 until oldHistory.length()).map { oldHistory.getString(it) }, o.optString("cardPhoto", ""),
                 o.optString("cardNumber", o.optString("username", "")), o.optString("cardHolder", ""),
-                o.optString("cvv2", ""), o.optString("expiry", ""), o.optString("iban", ""), o.optString("bankName", ""), o.optString("cardBackPhoto", ""))
+                o.optString("cvv2", ""), o.optString("expiry", ""), o.optString("iban", ""), o.optString("bankName", ""), o.optString("cardBackPhoto", ""),
+                o.optString("cardPin1", ""), o.optString("cardPin2", ""), o.optString("mobileBankPassword", ""), o.optString("internetBankPassword", ""))
         }
     }
     fun save(entries: List<VaultEntry>) {
@@ -249,7 +254,9 @@ private class VaultStore(private val activity: FragmentActivity) {
                 .put("username", e.username).put("secret", e.secret).put("note", e.note)
                 .put("updatedAt", e.updatedAt).put("history", h).put("cardPhoto", e.cardPhoto)
                 .put("cardNumber", e.cardNumber).put("cardHolder", e.cardHolder).put("cvv2", e.cvv2)
-                .put("expiry", e.expiry).put("iban", e.iban).put("bankName", e.bankName).put("cardBackPhoto", e.cardBackPhoto))
+                .put("expiry", e.expiry).put("iban", e.iban).put("bankName", e.bankName).put("cardBackPhoto", e.cardBackPhoto)
+                .put("cardPin1", e.cardPin1).put("cardPin2", e.cardPin2)
+                .put("mobileBankPassword", e.mobileBankPassword).put("internetBankPassword", e.internetBankPassword))
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
@@ -266,7 +273,9 @@ private class VaultStore(private val activity: FragmentActivity) {
                 .put("username", e.username).put("secret", e.secret).put("note", e.note)
                 .put("updatedAt", e.updatedAt).put("history", h).put("cardPhoto", e.cardPhoto)
                 .put("cardNumber", e.cardNumber).put("cardHolder", e.cardHolder).put("cvv2", e.cvv2)
-                .put("expiry", e.expiry).put("iban", e.iban).put("bankName", e.bankName).put("cardBackPhoto", e.cardBackPhoto))
+                .put("expiry", e.expiry).put("iban", e.iban).put("bankName", e.bankName).put("cardBackPhoto", e.cardBackPhoto)
+                .put("cardPin1", e.cardPin1).put("cardPin2", e.cardPin2)
+                .put("mobileBankPassword", e.mobileBankPassword).put("internetBankPassword", e.internetBankPassword))
         }
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val portableKey = SecretKeySpec(derive(backupPassword, salt), "AES")
@@ -291,7 +300,8 @@ private class VaultStore(private val activity: FragmentActivity) {
                 o.optString("secret"), o.optString("note"), o.optLong("updatedAt", System.currentTimeMillis()),
                 (0 until oldHistory.length()).map { oldHistory.getString(it) }, o.optString("cardPhoto", ""),
                 o.optString("cardNumber", o.optString("username", "")), o.optString("cardHolder", ""),
-                o.optString("cvv2", ""), o.optString("expiry", ""), o.optString("iban", ""), o.optString("bankName", ""), o.optString("cardBackPhoto", ""))
+                o.optString("cvv2", ""), o.optString("expiry", ""), o.optString("iban", ""), o.optString("bankName", ""), o.optString("cardBackPhoto", ""),
+                o.optString("cardPin1", ""), o.optString("cardPin2", ""), o.optString("mobileBankPassword", ""), o.optString("internetBankPassword", ""))
         }    }
 
     /**
@@ -1621,6 +1631,10 @@ private fun VaultApp(activity: MainActivity) {
         var expiry by remember { mutableStateOf(editing?.expiry ?: "") }
         var iban by remember { mutableStateOf(editing?.iban ?: "") }
         var bankName by remember { mutableStateOf(editing?.bankName ?: "") }
+        var cardPin1 by remember { mutableStateOf(editing?.cardPin1 ?: "") }
+        var cardPin2 by remember { mutableStateOf(editing?.cardPin2 ?: "") }
+        var mobileBankPassword by remember { mutableStateOf(editing?.mobileBankPassword ?: "") }
+        var internetBankPassword by remember { mutableStateOf(editing?.internetBankPassword ?: "") }
         val ocrRecognizer = remember { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
         DisposableEffect(ocrRecognizer) { onDispose { ocrRecognizer.close() } }
         LaunchedEffect(cardPhoto) {
@@ -1880,6 +1894,11 @@ private fun VaultApp(activity: MainActivity) {
                         OutlinedTextField(expiry, { expiry = normalizeDigits(it).take(7) }, label = { Text("تاریخ انقضا (ماه/سال)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(cvv2, { cvv2 = normalizeDigits(it).filter { c -> c.isDigit() }.take(4) }, label = { Text("CVV2") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(iban, { iban = normalizeIranianIban(it).take(26) }, label = { Text("شماره شبا (IR...)") }, singleLine = true, isError = iban.isNotBlank() && !isValidIranianIban(iban), modifier = Modifier.fillMaxWidth())
+                        Text("رمزهای کارت و خدمات بانکی (اختیاری)", color = Gold, fontWeight = FontWeight.SemiBold)
+                        OutlinedTextField(cardPin1, { cardPin1 = normalizeDigits(it).filter(Char::isDigit).take(8) }, label = { Text("رمز اول کارت") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(cardPin2, { cardPin2 = normalizeDigits(it).filter(Char::isDigit).take(8) }, label = { Text("رمز دوم کارت") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(mobileBankPassword, { mobileBankPassword = it }, label = { Text("رمز همراه‌بانک") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(internetBankPassword, { internetBankPassword = it }, label = { Text("رمز اینترنت‌بانک") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
                         if (iban.isNotBlank()) {
                             Text(
                                 if (isValidIranianIban(iban)) "شماره شبا معتبر است" else "شماره شبا ناقص یا دارای رقم کنترلی نامعتبر است",
@@ -1913,12 +1932,16 @@ private fun VaultApp(activity: MainActivity) {
                         val updated = if (old == null) VaultEntry(
                             savedTitle, category, savedUsername, secret, note, cardPhoto = cardPhoto,
                             cardNumber = cardNumber, cardHolder = cardHolder, cvv2 = cvv2,
-                            expiry = expiry, iban = iban, bankName = resolvedBankName, cardBackPhoto = cardBackPhoto
+                            expiry = expiry, iban = iban, bankName = resolvedBankName, cardBackPhoto = cardBackPhoto,
+                            cardPin1 = cardPin1, cardPin2 = cardPin2,
+                            mobileBankPassword = mobileBankPassword, internetBankPassword = internetBankPassword
                         ) else old.copy(
                             title = savedTitle, category = category, username = savedUsername,
                             secret = secret, note = note, updatedAt = System.currentTimeMillis(), cardPhoto = cardPhoto,
                             cardNumber = cardNumber, cardHolder = cardHolder, cvv2 = cvv2,
                             expiry = expiry, iban = iban, bankName = resolvedBankName, cardBackPhoto = cardBackPhoto,
+                            cardPin1 = cardPin1, cardPin2 = cardPin2,
+                            mobileBankPassword = mobileBankPassword, internetBankPassword = internetBankPassword,
                             history = if (secret != old.secret && secret.isNotBlank()) old.history + old.secret else old.history
                         )
                         try {
@@ -2138,6 +2161,22 @@ private fun EntryCard(entry: VaultEntry, reveal: Boolean, toggle: () -> Unit, ed
                 Text(entry.title, color = Cream, fontWeight = FontWeight.Bold)
                 Text(entry.category, color = Gold, style = MaterialTheme.typography.labelSmall)
             }
+            if (entry.category == "بانک و کارت بانکی") {
+                val bankLogo = remember(entry.cardNumber, entry.username) {
+                    detectIranBank(entry.cardNumber.ifBlank { entry.username })?.logo
+                }
+                val logoResId = remember(bankLogo) {
+                    bankLogo?.let { context.resources.getIdentifier(it, "drawable", context.packageName) } ?: 0
+                }
+                if (logoResId != 0) {
+                    Surface(shape = RoundedCornerShape(8.dp), color = Color.White, modifier = Modifier.size(34.dp)) {
+                        Image(painter = painterResource(logoResId), contentDescription = "آرم بانک",
+                            modifier = Modifier.fillMaxSize().padding(4.dp), contentScale = ContentScale.Fit)
+                    }
+                } else {
+                    Icon(Icons.Filled.AccountBalance, "آرم بانک", tint = Gold, modifier = Modifier.size(28.dp))
+                }
+            }
             IconButton(onClick = edit) { Icon(Icons.Filled.Edit, "ویرایش", tint = Muted) }
         }
         if (entry.category == "بانک و کارت بانکی") {
@@ -2165,6 +2204,21 @@ private fun EntryCard(entry: VaultEntry, reveal: Boolean, toggle: () -> Unit, ed
                     )
                     if (reveal) IconButton(onClick = { copyText("شبا", entry.iban) }) {
                         Icon(Icons.Filled.ContentCopy, "کپی شبا", tint = Gold)
+                    }
+                }
+            }
+            listOf(
+                "رمز اول کارت" to entry.cardPin1,
+                "رمز دوم کارت" to entry.cardPin2,
+                "رمز همراه‌بانک" to entry.mobileBankPassword,
+                "رمز اینترنت‌بانک" to entry.internetBankPassword
+            ).filter { it.second.isNotBlank() }.forEach { (label, value) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Lock, contentDescription = null, tint = Gold, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("$label: ${if (reveal) value else "••••••••"}", color = Muted, modifier = Modifier.weight(1f))
+                    if (reveal) IconButton(onClick = { copyText(label, value) }) {
+                        Icon(Icons.Filled.ContentCopy, "کپی $label", tint = Gold)
                     }
                 }
             }
