@@ -62,6 +62,7 @@ function signLicense(license) {
   return { payload: bytes.toString("base64url"), signature: signature.toString("base64url") };
 }
 app.get("/health", (_req, res) => res.json({ ok: true, product: "ghasoor-ramz" }));
+app.get("/admin", (_req, res) => res.set("Cache-Control", "no-store").sendFile(path.join(__dirname, "admin.html")));
 
 app.post("/v1/activate", (req, res) => {
   try {
