@@ -394,64 +394,70 @@ private fun safeSpreadsheetText(value: String): String =
     if (value.startsWith("=") || value.startsWith("+") || value.startsWith("-") || value.startsWith("@")) "'$value" else value
 
 private fun buildHtmlReport(entries: List<VaultEntry>): ByteArray {
-    val rows = entries.joinToString("") { e ->
-        """<tr><td>${xmlEscape(e.title)}</td><td>${xmlEscape(e.category)}</td><td>${xmlEscape(e.username)}</td><td>${xmlEscape(e.secret)}</td><td>${xmlEscape(e.note)}</td><td>${xmlEscape(e.history.joinToString("، "))}</td><td>${xmlEscape(date(e.updatedAt))}</td></tr>"""
+    fun field(label: String, value: String, secret: Boolean = false): String {
+        if (value.isBlank()) return ""
+        val cls = if (secret) "value secret" else "value"
+        return """<div class="field"><span class="label">§{xmlEscape(label)}</span><span class="$cls" dir="auto">§{xmlEscape(value)}</span></div>"""
     }
-    val html = """<!doctype html>
-<html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>گزارش گاوصندوق رمز من</title><style>
-body{font-family:Tahoma,Arial,sans-serif;background:#f4f0e6;color:#172033;padding:20px}
-h1{color:#8b6a2b}p{color:#555}.warning{background:#fff0d5;border:1px solid #d6b36a;padding:12px;border-radius:8px}
-.wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;background:#fff;margin-top:18px}
-th,td{border:1px solid #d8dce3;padding:10px;text-align:right;vertical-align:top;white-space:pre-wrap}
-th{background:#151f30;color:#f4f0e6}tr:nth-child(even){background:#f8f8f8}
-</style></head><body><h1>گزارش گاوصندوق رمز من</h1>
-<p>تاریخ تهیه: ${xmlEscape(date(System.currentTimeMillis()))} | تعداد موارد: ${entries.size}</p>
-<div class="warning">این گزارش حاوی رمزها و اطلاعات محرمانه است. آن را فقط در محل امن نگهداری کنید و برای دیگران ارسال نکنید.</div>
-<div class="wrap"><table><thead><tr><th>عنوان</th><th>دسته‌بندی</th><th>نام کاربری / شناسه</th><th>رمز / اطلاعات محرمانه</th><th>یادداشت</th><th>سوابق رمز</th><th>آخرین بروزرسانی</th></tr></thead><tbody>$rows</tbody></table></div>
-</body></html>"""
+    val cards = entries.joinToString("") { e ->
+        val bank = e.category == "بانک و کارت بانکی"
+        val values = if (bank) listOf(
+            field("شماره کارت", e.cardNumber.ifBlank { e.username }), field("نام بانک", e.bankName),
+            field("نام صاحب کارت", e.cardHolder), field("رمز اول کارت", e.cardPin1, true),
+            field("رمز دوم کارت", e.cardPin2, true), field("رمز همراه‌بانک", e.mobileBankPassword, true),
+            field("رمز اینترنت‌بانک", e.internetBankPassword, true), field("CVV2", e.cvv2, true),
+            field("تاریخ انقضا", e.expiry), field("شماره شبا", e.iban),
+            field("رمز / اطلاعات تکمیلی", e.secret, true)
+        ).joinToString("") else listOf(
+            field("نام کاربری / شناسه", e.username), field("رمز عبور", e.secret, true), field("وب‌سایت", e.website)
+        ).joinToString("")
+        val extra = listOf(field("یادداشت", e.note), field("سوابق رمز", e.history.joinToString("، "))).joinToString("")
+        """<article class="entry"><header><div><small>§{xmlEscape(e.category)}</small><h2>§{xmlEscape(e.title)}</h2></div><small>§{xmlEscape(date(e.updatedAt))}</small></header><section>$values</section>§{if (extra.isNotBlank()) """<details><summary>یادداشت و سوابق</summary><section>$extra</section></details>""" else ""}</article>"""
+    }
+    val html = """<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>گزارش گاوصندوق رمز من</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#131e30;--line:#34445b;--gold:#d8b15d;--cream:#f4efdf;--muted:#aab5c5}
+*{box-sizing:border-box}body{margin:0;padding:24px;background:var(--bg);color:var(--cream);font:15px/1.8 Tahoma,Arial,sans-serif}main{max-width:1100px;margin:auto}
+.hero{padding:24px;border:1px solid #6d572b;border-radius:20px;background:linear-gradient(135deg,#18263b,#101827)}h1{margin:0;color:var(--gold);font-size:26px}.meta{color:var(--muted)}
+.warning{margin:16px 0;padding:13px 16px;border:1px solid #98783b;background:#342b19;border-radius:12px;color:#ffe4a3}
+.entry{margin:16px 0;padding:18px;border:1px solid var(--line);border-radius:18px;background:var(--panel);break-inside:avoid}
+header{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:14px}h2{font-size:19px;margin:2px 0}small,summary{color:var(--gold)}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}
+.field{min-width:0;padding:10px 12px;border-radius:11px;background:#0d1727;border:1px solid #29384d}.label{display:block;color:var(--muted);font-size:12px}.value{display:block;overflow-wrap:anywhere;font-weight:600}.secret{color:#f3cf78}
+details{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}summary{cursor:pointer;font-weight:bold}footer{text-align:center;color:var(--muted);padding:18px}
+@media(max-width:600px){body{padding:12px}.hero{padding:18px}.entry{padding:13px}header{display:block}section{grid-template-columns:1fr}}
+@media print{body{background:#fff;color:#111;padding:0}.hero,.entry{background:#fff;color:#111;border-color:#aaa}.field{background:#f7f7f7;border-color:#ddd}.value,.secret,h2{color:#111}.label{color:#555}}
+</style></head><body><main><div class="hero"><h1>گزارش گاوصندوق رمز من</h1><p class="meta">تاریخ تهیه: §{xmlEscape(date(System.currentTimeMillis()))} | تعداد موارد: §{entries.size}</p></div>
+<div class="warning">این فایل شامل رمزها و اطلاعات محرمانه است و رمزگذاری نشده؛ فقط در محل امن نگهداری کنید و برای دیگران ارسال نکنید.</div>
+§{cards.ifBlank { """<article class="entry">موردی برای نمایش ثبت نشده است.</article>""" }}<footer>گزارش تولیدشده توسط گاوصندوق رمز من</footer></main></body></html>"""
     return ("\uFEFF$html").toByteArray(Charsets.UTF_8)
 }
 
 private fun buildExcelReport(entries: List<VaultEntry>): ByteArray {
-    val headers = listOf("عنوان", "دسته‌بندی", "نام کاربری / شناسه", "رمز / اطلاعات محرمانه", "یادداشت", "سوابق رمز", "آخرین بروزرسانی")
+    val headers = listOf("عنوان", "دسته‌بندی", "نام بانک", "شماره کارت", "نام صاحب کارت", "رمز اول کارت", "رمز دوم کارت", "رمز همراه‌بانک", "رمز اینترنت‌بانک", "CVV2", "تاریخ انقضا", "شماره شبا", "نام کاربری / شناسه", "رمز عبور / اطلاعات محرمانه", "وب‌سایت", "یادداشت", "سوابق رمز", "آخرین بروزرسانی")
     val rows = listOf(headers) + entries.map { e ->
-        listOf(e.title, e.category, e.username, e.secret, e.note, e.history.joinToString("، "), date(e.updatedAt))
+        listOf(e.title,e.category,e.bankName,e.cardNumber.ifBlank { e.username },e.cardHolder,e.cardPin1,e.cardPin2,e.mobileBankPassword,e.internetBankPassword,e.cvv2,e.expiry,e.iban,e.username,e.secret,e.website,e.note,e.history.joinToString("، "),date(e.updatedAt))
     }
-    val sheetRows = rows.mapIndexed { rowIndex, row ->
-        val cells = row.mapIndexed { colIndex, value ->
-            val ref = "${('A'.code + colIndex).toChar()}${rowIndex + 1}"
-            val safe = xmlEscape(if (rowIndex == 0) value else safeSpreadsheetText(value))
+    val sheetRows = rows.mapIndexed { ri, row ->
+        val cells = row.mapIndexed { ci, value ->
+            val ref = "§{('A'.code + ci).toChar()}§{ri + 1}"
+            val safe = xmlEscape(if (ri == 0) value else safeSpreadsheetText(value))
             """<c r="$ref" t="inlineStr"><is><t xml:space="preserve">$safe</t></is></c>"""
         }.joinToString("")
-        """<row r="${rowIndex + 1}">$cells</row>"""
+        """<row r="§{ri + 1}">$cells</row>"""
     }.joinToString("")
-    val sheet = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>$sheetRows</sheetData></worksheet>"""
-    val workbook = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="گزارش گاوصندوق" sheetId="1" r:id="rId1"/></sheets></workbook>"""
-    val contentTypes = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"""
-    val rootRels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"""
-    val workbookRels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"""
+    val sheet = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView showGridLines="0"/></sheetViews><sheetData>$sheetRows</sheetData></worksheet>"""
+    val workbook = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="گزارش گاوصندوق" sheetId="1" r:id="rId1"/></sheets></workbook>"""
+    val contentTypes = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"""
+    val rootRels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"""
+    val workbookRels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"""
     val output = ByteArrayOutputStream()
     java.util.zip.ZipOutputStream(output).use { zip ->
-        fun add(name: String, content: String) {
-            zip.putNextEntry(java.util.zip.ZipEntry(name))
-            zip.write(content.toByteArray(Charsets.UTF_8))
-            zip.closeEntry()
-        }
-        add("[Content_Types].xml", contentTypes)
-        add("_rels/.rels", rootRels)
-        add("xl/workbook.xml", workbook)
-        add("xl/_rels/workbook.xml.rels", workbookRels)
-        add("xl/worksheets/sheet1.xml", sheet)
+        fun add(name: String, content: String) { zip.putNextEntry(java.util.zip.ZipEntry(name)); zip.write(content.toByteArray(Charsets.UTF_8)); zip.closeEntry() }
+        add("[Content_Types].xml",contentTypes); add("_rels/.rels",rootRels); add("xl/workbook.xml",workbook)
+        add("xl/_rels/workbook.xml.rels",workbookRels); add("xl/worksheets/sheet1.xml",sheet)
     }
     return output.toByteArray()
 }
-
 
 /**
  * Detects the largest plausible four-corner document contour and rectifies it
