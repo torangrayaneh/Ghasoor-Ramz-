@@ -9,8 +9,6 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        val licenseApiUrl = providers.environmentVariable("LICENSE_API_URL").orElse("").get()
-        buildConfigField("String", "LICENSE_API_URL", "\"${licenseApiUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         applicationId = "com.torangrayaneh.ghasoor"
         minSdk = 23
         targetSdk = 35
