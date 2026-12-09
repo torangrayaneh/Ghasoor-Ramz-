@@ -161,8 +161,14 @@ private fun IssuerScreen() {
     LaunchedEffect(Unit) {
         ready = try {
             ensureSellerKey()
-            status = "کلید فروشنده آماده است. برای هماهنگ‌سازی، عنوان بالای برنامه را نگه دارید و کلید عمومی را کپی و ارسال کنید."
-            true
+            val actual = sellerPublicKeyBase64()
+            if (actual == EXPECTED_PUBLIC_KEY_B64) {
+                status = "کلید فروشنده با نسخه اصلی هماهنگ است؛ صدور فعال‌سازی مجاز است."
+                true
+            } else {
+                status = "کلید این گوشی با نسخه اصلی هماهنگ نیست. فعلاً کد صادر نکنید؛ کلید عمومی را با دکمه زیر کپی و برای پشتیبانی ارسال کنید."
+                false
+            }
         } catch (e: Exception) {
             status = e.localizedMessage ?: "کلید فروشنده آماده نیست."
             false
@@ -192,17 +198,23 @@ private fun IssuerScreen() {
             Icon(Icons.Filled.Security, null, tint = Gold, modifier = Modifier.size(52.dp))
             Text("لایسنس‌ساز گاوصندوق", color = Gold,
                 style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-                modifier = Modifier.pointerInput(Unit) {
-                    detectTapGestures(onLongPress = {
-                        try {
-                            clipboard.setText(AnnotatedString(sellerPublicKeyBase64()))
-                            status = "کلید عمومی کپی شد؛ برای هماهنگ‌سازی نسخه اصلی ارسال کنید."
-                        } catch (e: Exception) {
-                            status = e.localizedMessage ?: "کپی کلید عمومی ناموفق بود."
-                        }
-                    })
-                })
+                )
             Text("صدور کد فعال‌سازی اختصاصی؛ ساده و مستقیم", color = Color(0xFFD7DFEA))
+            OutlinedButton(
+                onClick = {
+                    try {
+                        clipboard.setText(AnnotatedString(sellerPublicKeyBase64()))
+                        status = "کلید عمومی کپی شد؛ آن را برای پشتیبانی ارسال کنید."
+                    } catch (e: Exception) {
+                        status = e.localizedMessage ?: "کپی کلید عمومی ناموفق بود."
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Filled.Key, null)
+                Spacer(Modifier.width(8.dp))
+                Text("کپی کلید عمومی برای هماهنگ‌سازی")
+            }
 
             Card(colors = CardDefaults.cardColors(containerColor = Panel),
                 shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
