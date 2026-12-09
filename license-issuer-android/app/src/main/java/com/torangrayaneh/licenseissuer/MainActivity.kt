@@ -197,6 +197,39 @@ private fun IssuerScreen() {
                 style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text("صدور کد فعال‌سازی اختصاصی؛ ساده و مستقیم", color = Color(0xFFD7DFEA))
 
+            // Keep the public-key action immediately visible; it is required only
+            // when synchronizing the issuer with a newly built vault app.
+            if (publicKeyText.isNotBlank()) {
+                Card(colors = CardDefaults.cardColors(containerColor = Panel),
+                    shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("کلید عمومی فروشنده", color = Gold, fontWeight = FontWeight.Bold)
+                        Text("برای هماهنگ‌سازی نسخه اصلی گاوصندوق؛ این کلید را در کادر فعال‌سازی برنامه اصلی وارد نکنید.",
+                            color = Color(0xFFD7DFEA), style = MaterialTheme.typography.bodySmall)
+                        OutlinedTextField(
+                            value = publicKeyText,
+                            onValueChange = {},
+                            readOnly = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 2,
+                            maxLines = 3
+                        )
+                        Button(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(publicKeyText))
+                                status = "کلید عمومی کپی شد."
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.Save, null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("کپی کلید عمومی")
+                        }
+                    }
+                }
+            }
+
             Card(colors = CardDefaults.cardColors(containerColor = Panel),
                 shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(16.dp),
@@ -243,29 +276,6 @@ private fun IssuerScreen() {
                             Text("کپی کد فعال‌سازی")
                         }
                     }
-                }
-            }
-            if (publicKeyText.isNotBlank()) {
-                HorizontalDivider(color = Color(0xFF344158))
-                Text("کلید عمومی فروشنده (برای هماهنگ‌سازی نسخه گاوصندوق)", color = Gold, fontWeight = FontWeight.Bold)
-                OutlinedTextField(
-                    value = publicKeyText,
-                    onValueChange = {},
-                    readOnly = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 3,
-                    maxLines = 5
-                )
-                OutlinedButton(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(publicKeyText))
-                        status = "کلید عمومی کپی شد؛ آن را برای هماهنگ‌سازی نسخه گاوصندوق ارسال کنید."
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Filled.Save, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("کپی کلید عمومی")
                 }
             }
             Text(status, color = if (ready) Gold else Color(0xFFFFCC80),
