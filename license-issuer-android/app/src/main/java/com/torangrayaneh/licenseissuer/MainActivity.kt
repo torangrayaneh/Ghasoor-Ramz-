@@ -23,6 +23,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import org.json.JSONObject
 import java.security.KeyPairGenerator
 import java.security.KeyStore
@@ -161,85 +163,28 @@ private fun issueLicense(requestBytes: ByteArray, customerName: String): ByteArr
 @Composable
 private fun IssuerScreen() {
     val context = androidx.compose.ui.platform.LocalContext.current
-    var customer by remember { mutableStateOf("") }
-    var message by remember { mutableStateOf("برای شروع، کلید اختصاصی صدور مجوز را روی همین گوشی ایجاد کنید.") }
+    val clipboard = LocalClipboardManager.current
+    var message by remember { mutableStateOf("ابتدا کلید فروشنده را آماده کنید؛ سپس فایل درخواست مشتری را انتخاب کنید.") }
     var publicKey by remember { mutableStateOf("") }
     var keyMatchesVault by remember { mutableStateOf(false) }
-    var pendingLicense by remember { mutableStateOf<ByteArray?>(null) }
-    var smsRequest by remember { mutableStateOf("") }
     var activationCode by remember { mutableStateOf("") }
-    var outputName by remember { mutableStateOf("GhasoorRamz-license.grlicense") }
+    var customerName by remember { mutableStateOf("") }
+
     val requestPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             try {
                 val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                     ?: error("خواندن فایل درخواست ممکن نشد.")
-                pendingLicense = issueLicense(bytes, customer)
-                activationCode = compactActivationCode(pendingLicense!!)
-                val req = parseRequestDocument(bytes)
-                outputName = "GhasoorRamz-${req.optString("requestId").take(8)}.grlicense"
-                message = "درخواست معتبر است؛ مجوز آماده ذخیره‌سازی است."
+                val request = parseRequestDocument(bytes)
+                customerName = request.optString("customerName")
+                val license = issueLicense(bytes, customerName)
+                activationCode = compactActivationCode(license)
+                require(activationCode.startsWith("GR2:")) { "ساخت کد کوتاه فعال‌سازی ناموفق بود." }
+                message = "کد فعال‌سازی آماده است؛ فقط آن را کپی و برای مشتری ارسال کنید."
             } catch (e: Exception) {
-                pendingLicense = null
-                message = e.localizedMessage ?: "صدور مجوز ناموفق بود."
+                activationCode = ""
+                message = e.localizedMessage ?: "صدور کد فعال‌سازی ناموفق بود."
             }
-        }
-    }
-    val saveLicense = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        val bytes = pendingLicense
-        if (uri != null && bytes != null) {
-            try {
-                require(bytes.isNotEmpty()) { "داده مجوز قبل از ذخیره خالی است؛ درخواست مشتری را دوباره انتخاب کنید." }
-                val parsed = JSONObject(String(bytes, Charsets.UTF_8))
-                require(parsed.optString("payload").isNotBlank() && parsed.optString("signature").isNotBlank()) {
-                    "ساختار مجوز ناقص است؛ payload یا امضای دیجیتال وجود ندارد."
-                }
-                // Use a truncating descriptor and sync it before closing.
-                val descriptor = context.contentResolver.openFileDescriptor(uri, "rwt")
-                    ?: error("فایل برای نوشتن باز نشد؛ حافظه یا پوشه دیگری را انتخاب کنید.")
-                java.io.FileOutputStream(descriptor.fileDescriptor).use { output ->
-                    output.write(bytes)
-                    output.flush()
-                    output.fd.sync()
-                }
-                descriptor.close()
-                val check = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    ?: error("فایل نوشته شد اما امکان بازخوانی آن وجود ندارد.")
-                require(check.isNotEmpty()) { "بررسی پس از ذخیره نشان داد فایل صفر بایت است؛ پوشه دیگری را انتخاب کنید." }
-                require(check.contentEquals(bytes)) { "محتوای فایل پس از ذخیره با مجوز اصلی برابر نیست؛ فایل ارسال نشود." }
-                val verified = JSONObject(String(check, Charsets.UTF_8))
-                require(verified.optString("payload").isNotBlank() && verified.optString("signature").isNotBlank()) {
-                    "فایل ذخیره‌شده فاقد اطلاعات امضا است؛ فایل ارسال نشود."
-                }
-                message = "فایل مجوز سالم ذخیره و دوباره‌خوانی شد (" + check.size + " بایت). فایل را برای مشتری ارسال کنید."
-                pendingLicense = null
-            } catch (e: Exception) {
-                message = "ذخیره مجوز تأیید نشد: " + (e.localizedMessage ?: e.javaClass.simpleName)
-            }
-        } else if (uri == null) {
-            message = "ذخیره‌سازی لغو شد؛ محل ذخیره فایل را انتخاب کنید."
-        } else {
-            message = "فایل مجوز آماده نیست؛ ابتدا کلید فروشنده و فایل درخواست مشتری را تأیید کنید."
-        }
-    }
-    val savePublicKey = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-        if (uri != null && publicKey.isNotBlank()) {
-            try {
-                val keyBytes = publicKey.trim().toByteArray(Charsets.UTF_8)
-                require(keyBytes.isNotEmpty()) { "کلید عمومی خالی است؛ ابتدا کلید فروشنده را بسازید." }
-                val output = context.contentResolver.openOutputStream(uri, "wt")
-                    ?: error("امکان بازکردن فایل برای نوشتن وجود ندارد؛ پوشه دیگری را انتخاب کنید.")
-                output.use {
-                    it.write(keyBytes)
-                    it.flush()
-                }
-                val check = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    ?: error("فایل ذخیره شد اما امکان بررسی دوباره آن وجود ندارد.")
-                require(check.contentEquals(keyBytes) && check.isNotEmpty()) {
-                    "فایل کلید عمومی خالی یا ناقص ذخیره شده است؛ محل دیگری را انتخاب کنید."
-                }
-                message = "کلید عمومی با موفقیت ذخیره و بررسی شد (" + check.size + " بایت). این فایل را برای سازنده نسخه گاوصندوق بفرستید."
-            } catch (e: Exception) { message = e.localizedMessage ?: "ذخیره کلید عمومی ناموفق بود." }
         }
     }
 
@@ -251,110 +196,80 @@ private fun IssuerScreen() {
         ) {
             Icon(Icons.Filled.Security, null, tint = Gold, modifier = Modifier.size(58.dp))
             Text("لایسنس‌ساز گاوصندوق", color = Gold, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("صدور مجوز مادام‌العمر و تک‌دستگاهی؛ کاملاً آفلاین", color = Color(0xFFD7DFEA))
+            Text("صدور کد فعال‌سازی کوتاه؛ بدون ساخت فایل خروجی", color = Color(0xFFD7DFEA))
+
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("۱. کلید امن فروشنده", color = Gold, fontWeight = FontWeight.Bold)
-                    Text("کلید خصوصی داخل Android Keystore همین گوشی می‌ماند و قابل خروجی‌گرفتن نیست.", color = Color.LightGray)
+                    Text("۱. آماده‌سازی کلید فروشنده", color = Gold, fontWeight = FontWeight.Bold)
+                    Text("این مرحله فقط یک‌بار روی همین گوشی انجام می‌شود.", color = Color.LightGray)
                     Button(onClick = {
                         try {
                             publicKey = ensureSigningKey()
                             keyMatchesVault = publicKey == EXPECTED_PUBLIC_KEY_B64
                             message = if (keyMatchesVault) {
-                                "کلید فروشنده بازیابی شد و با نسخه فعلی گاوصندوق سازگار است."
+                                "کلید فروشنده آماده و با گاوصندوق سازگار است."
                             } else {
-                                "کلید فروشنده روی این گوشی آماده شد. برای سازگاری، کلید عمومی را ذخیره و برای به‌روزرسانی نسخه اصلی گاوصندوق ارسال کنید. تا آن زمان مجوز نهایی صادر نمی‌شود."
+                                "کلید فروشنده با کلید ثبت‌شده در APK گاوصندوق یکسان نیست؛ ابتدا باید کلید عمومی همین گوشی در نسخه جدید گاوصندوق ثبت شود."
                             }
                         } catch (e: Exception) {
-                            message = e.localizedMessage ?: "ساخت کلید ناموفق بود."
+                            message = e.localizedMessage ?: "آماده‌سازی کلید ناموفق بود."
                         }
                     }, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Filled.Key, null); Spacer(Modifier.width(8.dp)); Text("ساخت / بازیابی کلید فروشنده")
+                        Icon(Icons.Filled.Key, null); Spacer(Modifier.width(8.dp)); Text("آماده‌سازی / بازیابی کلید")
                     }
                     if (publicKey.isNotBlank()) {
                         Text(
-                            if (keyMatchesVault) "کلید عمومی آماده و با گاوصندوق سازگار است."
-                            else "کلید عمومی آماده است؛ هنوز در APK گاوصندوق ثبت نشده است.",
+                            if (keyMatchesVault) "آماده صدور کد مشتری"
+                            else "عدم تطابق کلید؛ فعلاً صدور کد غیرفعال است",
                             color = if (keyMatchesVault) Gold else Color(0xFFFFCC80)
                         )
-                        OutlinedButton(onClick = { savePublicKey.launch("GhasoorRamz-public-key.txt") }, modifier = Modifier.fillMaxWidth()) {
-                            Text("ذخیره کلید عمومی برای اتصال به گاوصندوق")
-                        }
                     }
                 }
             }
+
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("۲. صدور کد اختصاصی مشتری", color = Gold, fontWeight = FontWeight.Bold)
-                    Text("نام، شماره موبایل و شناسه گوشی از متن پیامک درخواست خوانده و در مجوز امضاشده ثبت می‌شود.", color = Color.LightGray)
-                    OutlinedTextField(
-                        value = smsRequest,
-                        onValueChange = { smsRequest = it },
-                        label = { Text("متن پیامک درخواست مشتری (GR-REQ)") },
-                        modifier = Modifier.fillMaxWidth(), minLines = 3
-                    )
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("۲. صدور کد مشتری", color = Gold, fontWeight = FontWeight.Bold)
+                    Text("فایل درخواست GR-REQ مشتری را انتخاب کنید. کد اختصاصی همان گوشی ساخته می‌شود.", color = Color.LightGray)
                     Button(
-                        onClick = {
-                            try {
-                                require(publicKey.isNotBlank() && keyMatchesVault) { "کلید فروشنده با نسخه اصلی گاوصندوق تطبیق ندارد." }
-                                val requestBytes = decodeSmsRequest(smsRequest)
-                                pendingLicense = issueLicense(requestBytes, customer)
-                                activationCode = compactActivationCode(pendingLicense!!)
-                                val req = parseRequestDocument(requestBytes)
-                                outputName = "GhasoorRamz-${req.optString("requestId").take(8)}.grlicense"
-                                message = "درخواست پیامکی تأیید شد؛ کد فعال‌سازی ساخته شد. کد را کامل برای مشتری بفرستید."
-                            } catch (e: Exception) {
-                                pendingLicense = null
-                                activationCode = ""
-                                message = e.localizedMessage ?: "صدور کد از پیامک ناموفق بود."
-                            }
-                        },
-                        enabled = publicKey.isNotBlank() && keyMatchesVault,
+                        onClick = { requestPicker.launch(arrayOf("*/*")) },
+                        enabled = keyMatchesVault,
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("صدور کد فعال‌سازی از پیامک") }
-                    if (activationCode.isNotBlank()) {
-                        OutlinedTextField(
-                            value = activationCode,
-                            onValueChange = { activationCode = it },
-                            label = { Text("کد کوتاه فعال‌سازی برای ارسال به مشتری") },
-                            modifier = Modifier.fillMaxWidth(), minLines = 4, readOnly = true
-                        )
-                        Text("کد کوتاه GR2 را کپی و مستقیم برای مشتری پیامک یا در واتساپ ارسال کنید؛ نیازی به فایل مجوز نیست.", color = Color(0xFFFFCC80))
-                    }
-                    Button(
-                        onClick = {
-                            if (publicKey.isBlank()) message = "ابتدا کلید فروشنده را بسازید."
-                            else requestPicker.launch(arrayOf("*/*"))
-                        },
-                        enabled = publicKey.isNotBlank(), modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Filled.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text("انتخاب فایل درخواست مشتری")
                     }
-                    Text(
-                        when {
-                            publicKey.isBlank() -> "وضعیت: ابتدا کلید فروشنده را بسازید یا بازیابی کنید."
-                            !keyMatchesVault -> "وضعیت: فایل درخواست قابل انتخاب است؛ برای صدور مجوز باید کلید عمومی در APK گاوصندوق به‌روزرسانی شود."
-                            pendingLicense == null -> "وضعیت: کلید آماده است؛ فایل درخواست مشتری را انتخاب کنید."
-                            else -> "وضعیت: مجوز آماده ذخیره‌سازی است."
-                        },
-                        color = if (pendingLicense != null) Gold else Color(0xFFB8C7D9)
-                    )
-                    Button(
-                        onClick = {
-                            if (pendingLicense == null) {
-                                message = "هنوز مجوزی صادر نشده است؛ ابتدا فایل درخواست معتبر مشتری را انتخاب کنید."
-                            } else {
-                                saveLicense.launch(outputName)
-                            }
-                        },
-                        enabled = pendingLicense != null && keyMatchesVault, modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Filled.Save, null); Spacer(Modifier.width(8.dp)); Text("ذخیره نسخه فایل (روش جایگزین)")
+                    if (activationCode.isNotBlank()) {
+                        OutlinedTextField(
+                            value = activationCode,
+                            onValueChange = {},
+                            label = { Text("کد فعال‌سازی مشتری") },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 4,
+                            readOnly = true
+                        )
+                        Button(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(activationCode))
+                                message = "کد کامل کپی شد؛ آن را برای مشتری پیامک یا در واتساپ ارسال کنید."
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.Save, null); Spacer(Modifier.width(8.dp)); Text("کپی کد برای ارسال به مشتری")
+                        }
+                        Text("نام مشتری: $customerName", color = Color(0xFFD7DFEA))
                     }
+                    Text(
+                        if (keyMatchesVault) "وضعیت: آماده انتخاب درخواست مشتری"
+                        else "وضعیت: ابتدا کلید فروشنده را آماده و با APK گاوصندوق هماهنگ کنید.",
+                        color = if (keyMatchesVault) Gold else Color(0xFFFFCC80)
+                    )
                 }
             }
             Text(message, color = Gold, modifier = Modifier.fillMaxWidth())
-            Text("هشدار: حذف برنامه یا پاک‌شدن داده‌های امن گوشی ممکن است کلید خصوصی را از بین ببرد. پیش از صدور انبوه، کلید عمومی را در APK گاوصندوق قرار دهید و با یک درخواست آزمایشی تست کنید.", color = Color(0xFF9AA8BC), style = MaterialTheme.typography.bodySmall)
+            Text(
+                "کد GR2 را مستقیم برای مشتری بفرستید؛ مشتری آن را در گاوصندوق وارد می‌کند. فایل TXT، JSON یا فایل مجوز لازم نیست.",
+                color = Color(0xFF9AA8BC), style = MaterialTheme.typography.bodySmall
+            )
         }
     }
 }
