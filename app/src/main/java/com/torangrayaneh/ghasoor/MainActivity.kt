@@ -310,61 +310,106 @@ private class VaultStore(private val activity: FragmentActivity) {
      */
     fun writeAutomaticBackup(entries: List<VaultEntry>, backupPassword: String) {
         require(backupPassword.length >= 6) { "رمز اصلی برای پشتیبان‌گیری کافی نیست." }
+
+        // Build and decrypt-check the complete archive before touching the previous backup.
         val bytes = createPortableBackup(entries, backupPassword)
-        require(bytes.size > 48 && bytes.copyOfRange(0, 4).contentEquals(byteArrayOf(71, 86, 66, 49))) {
+        require(bytes.size > 48 &&
+            bytes.copyOfRange(0, 4).contentEquals(byteArrayOf(71, 86, 66, 49))) {
             "ساخت محتوای پشتیبان ناموفق بود؛ فایل خالی ذخیره نشد."
         }
-        // Verify the encrypted payload before writing it to storage.
-        restorePortableBackup(bytes, backupPassword)
+        val checkedEntries = restorePortableBackup(bytes, backupPassword)
+        require(checkedEntries.size == entries.size) { "بررسی محتوای پشتیبان ناموفق بود." }
+
         val fileName = "GhasoorRamz-AutoBackup.gvb"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = activity.contentResolver
             val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
             val relativePath = Environment.DIRECTORY_DOWNLOADS + "/GhasoorRamz/"
-            val existing = resolver.query(
-                collection,
-                arrayOf(MediaStore.MediaColumns._ID),
-                "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?",
-                arrayOf(fileName, relativePath),
-                null
-            )?.use { cursor ->
-                if (cursor.moveToFirst()) android.content.ContentUris.withAppendedId(collection, cursor.getLong(0)) else null
-            }
-            val uri = existing ?: resolver.insert(collection, ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+
+            // Write to a new temporary MediaStore row first. The last known-good backup
+            // remains untouched until the new bytes have been read back and validated.
+            val tempName = "GhasoorRamz-AutoBackup-${System.currentTimeMillis()}.tmp"
+            val tempUri = resolver.insert(collection, ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, tempName)
                 put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
                 put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
-            }) ?: throw IllegalStateException("ساخت فایل پشتیبان در Downloads ممکن نشد.")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }) ?: throw IllegalStateException("ساخت فایل موقت پشتیبان در Downloads ممکن نشد.")
+
             try {
-                // rwt forces truncation of any previous contents before writing.
-                resolver.openOutputStream(uri, "rwt")?.use { stream ->
+                val descriptor = resolver.openFileDescriptor(tempUri, "w")
+                    ?: throw IllegalStateException("بازکردن فایل پشتیبان برای نوشتن ممکن نشد.")
+                java.io.FileOutputStream(descriptor.fileDescriptor).use { stream ->
                     stream.write(bytes)
                     stream.flush()
-                } ?: throw IllegalStateException("بازکردن فایل برای نوشتن ممکن نشد.")
-                val saved = resolver.openInputStream(uri)?.use { it.readBytes() }
-                    ?: throw IllegalStateException("بررسی فایل ذخیره‌شده ممکن نشد.")
-                if (!saved.contentEquals(bytes)) {
-                    throw IllegalStateException("فایل پشتیبان ناقص ذخیره شد؛ فضای خالی گوشی را بررسی کنید.")
+                    stream.fd.sync()
                 }
-                // Validate the actual on-disk file, not just the in-memory bytes.
-                restorePortableBackup(saved, backupPassword)
+                val saved = resolver.openInputStream(tempUri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("خواندن فایل ذخیره‌شده برای بررسی ممکن نشد.")
+                require(saved.isNotEmpty() && saved.size == bytes.size && saved.contentEquals(bytes)) {
+                    "فایل پشتیبان ناقص یا خالی ذخیره شد؛ فضای خالی گوشی را بررسی کنید."
+                }
+                val verified = restorePortableBackup(saved, backupPassword)
+                require(verified.size == entries.size) { "اعتبارسنجی فایل پشتیبان ذخیره‌شده ناموفق بود." }
+
+                val renamed = resolver.update(tempUri, ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }, null, null)
+                require(renamed > 0) { "ثبت نهایی فایل پشتیبان در Downloads ناموفق بود." }
+
+                // Only after the new backup is fully verified do we remove older copies.
+                resolver.query(
+                    collection,
+                    arrayOf(MediaStore.MediaColumns._ID),
+                    "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?",
+                    arrayOf(fileName, relativePath),
+                    null
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val oldUri = android.content.ContentUris.withAppendedId(collection, cursor.getLong(0))
+                        if (oldUri != tempUri) resolver.delete(oldUri, null, null)
+                    }
+                }
             } catch (e: Exception) {
-                if (existing == null) resolver.delete(uri, null, null)
+                resolver.delete(tempUri, null, null)
                 throw e
             }
         } else {
-            val folder = File(activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: activity.filesDir, "GhasoorRamz")
-            if (!folder.exists() && !folder.mkdirs()) throw IllegalStateException("ساخت پوشه پشتیبان ممکن نشد.")
-            val file = File(folder, fileName)
-            file.outputStream().use { stream -> stream.write(bytes); stream.flush() }
-            val saved = file.readBytes()
-            if (saved.isEmpty() || !saved.contentEquals(bytes)) {
-                throw IllegalStateException("فایل پشتیبان ناقص ذخیره شد؛ فضای خالی گوشی را بررسی کنید.")
+            val folder = File(
+                activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: activity.filesDir,
+                "GhasoorRamz"
+            )
+            if (!folder.exists() && !folder.mkdirs()) {
+                throw IllegalStateException("ساخت پوشه پشتیبان ممکن نشد.")
             }
-            restorePortableBackup(saved, backupPassword)
+            val file = File(folder, fileName)
+            val tempFile = File(folder, "$fileName.tmp")
+            try {
+                java.io.FileOutputStream(tempFile).use { stream ->
+                    stream.write(bytes)
+                    stream.flush()
+                    stream.fd.sync()
+                }
+                val saved = tempFile.readBytes()
+                require(saved.isNotEmpty() && saved.size == bytes.size && saved.contentEquals(bytes)) {
+                    "فایل پشتیبان ناقص یا خالی ذخیره شد؛ فضای خالی گوشی را بررسی کنید."
+                }
+                val verified = restorePortableBackup(saved, backupPassword)
+                require(verified.size == entries.size) { "اعتبارسنجی فایل پشتیبان ذخیره‌شده ناموفق بود." }
+                if (file.exists() && !file.delete()) {
+                    throw IllegalStateException("جایگزینی نسخه پشتیبان قبلی ممکن نشد.")
+                }
+                if (!tempFile.renameTo(file)) {
+                    throw IllegalStateException("ثبت نهایی فایل پشتیبان ناموفق بود.")
+                }
+            } catch (e: Exception) {
+                if (tempFile.exists()) tempFile.delete()
+                throw e
+            }
         }
-    }
-}
+    }}
 
 private data class ServiceBrand(val displayName: String, val monogram: String, val color: Color)
 
