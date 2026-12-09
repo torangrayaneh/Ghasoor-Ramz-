@@ -62,7 +62,41 @@ class LicenseManager(context: Context) {
 
     fun importLicenseCode(code: String): String {
         val normalized = code.trim().replace("\\s".toRegex(), "")
-        require(normalized.startsWith("GR1:")) { "کد فعال‌سازی باید با GR1: شروع شود." }
+        if (normalized.startsWith("GR2:")) {
+            val parts = normalized.removePrefix("GR2:").split('.')
+            require(parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                "ساختار کد کوتاه فعال‌سازی معتبر نیست؛ کد کامل GR2 را وارد کنید."
+            }
+            require(parts[0].length <= 4000 && parts[1].length in 300..700) {
+                "طول کد فعال‌سازی معتبر نیست؛ احتمالاً کد ناقص کپی شده است."
+            }
+            val compressed = try {
+                Base64.decode(parts[0], Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+            } catch (_: Exception) {
+                throw IllegalArgumentException("بخش اطلاعات کد فعال‌سازی قابل خواندن نیست.")
+            }
+            val payloadBytes = try {
+                java.util.zip.InflaterInputStream(compressed.inputStream()).use { input ->
+                    val output = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(1024)
+                    var total = 0
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        require(total <= 16_384) { "اطلاعات کد بیش از حد بزرگ است." }
+                        output.write(buffer, 0, count)
+                    }
+                    output.toByteArray()
+                }
+            } catch (e: Exception) {
+                throw IllegalArgumentException("کد کوتاه ناقص یا خراب است؛ آن را دوباره کپی کنید.")
+            }
+            val payload = Base64.encodeToString(payloadBytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+            return importLicenseParts(payload, parts[1])
+        }
+
+        require(normalized.startsWith("GR1:")) { "کد فعال‌سازی باید با GR2: یا GR1: شروع شود." }
         val encoded = normalized.removePrefix("GR1:")
         require(encoded.length in 20..12_000) { "طول کد فعال‌سازی معتبر نیست." }
         val bytes = try {
@@ -94,6 +128,10 @@ class LicenseManager(context: Context) {
             throw IllegalArgumentException("ساختار فایل مجوز ناقص است؛ فیلدهای payload و signature پیدا نشدند. فایل خروجی لایسنس‌ساز را انتخاب کنید.")
         }
 
+        return importLicenseParts(payload, signature)
+    }
+
+    private fun importLicenseParts(payload: String, signature: String): String {
         val license = try {
             verifyAndRead(payload, signature)
         } catch (_: Exception) {
@@ -240,7 +278,7 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
             Icon(Icons.Filled.Shield, null, tint = Color(0xFFD6B36A), modifier = Modifier.size(58.dp))
             Text("مجوز استفاده از گاوصندوق", color = Color(0xFFF4F0E6), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text(
-                "نام و نام خانوادگی و شماره موبایل را وارد کنید. درخواست به شماره پشتیبانی پیامک می‌شود و کد اختصاصی همان گوشی برایتان ارسال خواهد شد.",
+                "نام و نام خانوادگی و شماره موبایل را وارد کنید؛ درخواست را پیامک کنید و کد کوتاه اختصاصی همین گوشی را دریافت و در کادر پایین وارد کنید.",
                 color = Color(0xFF9AA8BC), style = MaterialTheme.typography.bodyMedium
             )
             OutlinedTextField(value = customerName, onValueChange = { customerName = it },
@@ -272,7 +310,7 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
                 value = activationCode,
                 onValueChange = { activationCode = it },
                 label = { Text("کد فعال‌سازی دریافتی") },
-                placeholder = { Text("GR1:...") },
+                placeholder = { Text("GR2:...") },
                 modifier = Modifier.fillMaxWidth(),
                 minLines = 3,
                 enabled = !working
@@ -290,7 +328,7 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
                 },
                 enabled = !working && activationCode.isNotBlank(),
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("۲. ثبت کد و فعال‌سازی آفلاین") }
+            ) { Text("۲. ثبت کد کوتاه و فعال‌سازی آفلاین") }
             Button(
                 onClick = { createRequest.launch("GhasoorRamz-Activation-Request.json") },
                 enabled = !working, modifier = Modifier.fillMaxWidth(),
