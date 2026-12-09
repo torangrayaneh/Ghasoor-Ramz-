@@ -1,6 +1,8 @@
 package com.torangrayaneh.ghasoor
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.util.Base64
 import android.provider.Settings
 import androidx.compose.foundation.background
@@ -215,6 +217,25 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
             OutlinedTextField(value = mobileNumber, onValueChange = { mobileNumber = it },
                 label = { Text("شماره موبایل مالک") }, placeholder = { Text("09xxxxxxxxx") },
                 singleLine = true, modifier = Modifier.fillMaxWidth(), enabled = !working)
+            Button(
+                onClick = {
+                    try {
+                        val request = licenseManager.createDeviceRequest(customerName, mobileNumber)
+                        val encoded = Base64.encodeToString(request.toByteArray(Charsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+                        val body = "GR-REQ:" + encoded
+                        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:09202209190")).putExtra("sms_body", body)
+                        context.startActivity(intent)
+                        message = "پیامک درخواست آماده شد؛ ارسال آن را در برنامه پیامک تأیید کن."
+                    } catch (e: Exception) {
+                        message = e.localizedMessage ?: "ساخت پیامک درخواست ناموفق بود."
+                    }
+                },
+                enabled = !working && customerName.trim().length >= 3 && mobileNumber.filter { it.isDigit() }.length >= 11,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD6B36A), contentColor = Color(0xFF0B1220))
+            ) {
+                Text("۱. ارسال کد درخواست پیامکی", fontWeight = FontWeight.Bold)
+            }
             OutlinedTextField(
                 value = activationCode,
                 onValueChange = { activationCode = it },
