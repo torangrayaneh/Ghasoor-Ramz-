@@ -1,8 +1,6 @@
 package com.torangrayaneh.licenseissuer
 
 import android.os.Bundle
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -26,7 +24,6 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import org.json.JSONObject
 import java.security.KeyStore
-import java.security.KeyPairGenerator
 import java.security.Signature
 import java.util.UUID
 
@@ -151,7 +148,7 @@ private fun IssuerScreen() {
     LaunchedEffect(Unit) {
         ready = try {
             ensureSellerKey()
-            status = "کلید فروشنده روی این گوشی ایجاد و ذخیره شد. کلید عمومی را برای ساخت نسخه هماهنگ گاوصندوق کپی کنید."
+            status = "کلید فروشنده با نسخه اصلی گاوصندوق هماهنگ است؛ آماده صدور کد هستید."
             true
         } catch (e: Exception) {
             status = e.localizedMessage ?: "کلید فروشنده آماده نیست."
@@ -183,34 +180,6 @@ private fun IssuerScreen() {
             Text("لایسنس‌ساز گاوصندوق", color = Gold,
                 style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text("صدور کد فعال‌سازی اختصاصی؛ ساده و مستقیم", color = Color(0xFFD7DFEA))
-
-            Card(colors = CardDefaults.cardColors(containerColor = Panel),
-                    shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("کلید عمومی فروشنده", color = Gold, fontWeight = FontWeight.Bold)
-                        Text("برای هماهنگ‌سازی نسخه اصلی گاوصندوق؛ این کلید را در کادر فعال‌سازی برنامه اصلی وارد نکنید.",
-                            color = Color(0xFFD7DFEA), style = MaterialTheme.typography.bodySmall)
-                        OutlinedTextField(
-                            onValueChange = {},
-                            readOnly = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            minLines = 2,
-                            maxLines = 3
-                        )
-                        Button(
-                            onClick = {
-                                status = "کلید عمومی کپی شد."
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Filled.Save, null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("کپی کلید عمومی")
-                        }
-                    }
-                }
-            }
 
             Card(colors = CardDefaults.cardColors(containerColor = Panel),
                 shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
