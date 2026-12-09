@@ -220,9 +220,28 @@ private fun IssuerScreen() {
                     if (publicKey.isNotBlank()) {
                         Text(
                             if (keyMatchesVault) "آماده صدور کد مشتری"
-                            else "عدم تطابق کلید؛ فعلاً صدور کد غیرفعال است",
+                            else "کلید این گوشی هنوز در APK گاوصندوق ثبت نشده است.",
                             color = if (keyMatchesVault) Gold else Color(0xFFFFCC80)
                         )
+                        OutlinedTextField(
+                            value = publicKey,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("کلید عمومی همین گوشی") },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 3
+                        )
+                        Button(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(publicKey))
+                                message = "کلید عمومی کپی شد؛ آن را برای هماهنگ‌سازی نسخه گاوصندوق ارسال کنید."
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.Save, null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("کپی کلید عمومی برای هماهنگ‌سازی")
+                        }
                     }
                 }
             }
