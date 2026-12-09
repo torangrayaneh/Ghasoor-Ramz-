@@ -94,6 +94,22 @@ private fun parseRequestDocument(requestBytes: ByteArray): JSONObject {
     return JSONObject(raw.substring(start, end + 1))
 }
 
+
+/** Compact SMS token: GR2:<deflated-payload-base64url>.<signature-base64url>.
+ * RSA/SHA-256 signature remains unchanged; only the transport envelope is compressed.
+ */
+private fun compactActivationCode(certificateBytes: ByteArray): String {
+    val certificate = JSONObject(String(certificateBytes, Charsets.UTF_8))
+    val payload = Base64.decode(certificate.getString("payload"), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+    val signature = certificate.getString("signature")
+    val compressed = java.io.ByteArrayOutputStream().use { buffer ->
+        java.util.zip.DeflaterOutputStream(buffer).use { it.write(payload) }
+        buffer.toByteArray()
+    }
+    val payloadPart = Base64.encodeToString(compressed, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+    return "GR2:$payloadPart.$signature"
+}
+
 private fun issueLicense(requestBytes: ByteArray, customerName: String): ByteArray {
     val activePublicKey = Base64.encodeToString(
         keyStore().getCertificate(KEY_ALIAS)?.publicKey?.encoded
@@ -159,7 +175,7 @@ private fun IssuerScreen() {
                 val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                     ?: error("خواندن فایل درخواست ممکن نشد.")
                 pendingLicense = issueLicense(bytes, customer)
-                activationCode = "GR1:" + Base64.encodeToString(pendingLicense!!, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+                activationCode = compactActivationCode(pendingLicense!!)
                 val req = parseRequestDocument(bytes)
                 outputName = "GhasoorRamz-${req.optString("requestId").take(8)}.grlicense"
                 message = "درخواست معتبر است؛ مجوز آماده ذخیره‌سازی است."
@@ -283,7 +299,7 @@ private fun IssuerScreen() {
                                 require(publicKey.isNotBlank() && keyMatchesVault) { "کلید فروشنده با نسخه اصلی گاوصندوق تطبیق ندارد." }
                                 val requestBytes = decodeSmsRequest(smsRequest)
                                 pendingLicense = issueLicense(requestBytes, customer)
-                                activationCode = "GR1:" + Base64.encodeToString(pendingLicense!!, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+                                activationCode = compactActivationCode(pendingLicense!!)
                                 val req = parseRequestDocument(requestBytes)
                                 outputName = "GhasoorRamz-${req.optString("requestId").take(8)}.grlicense"
                                 message = "درخواست پیامکی تأیید شد؛ کد فعال‌سازی ساخته شد. کد را کامل برای مشتری بفرستید."
@@ -300,10 +316,10 @@ private fun IssuerScreen() {
                         OutlinedTextField(
                             value = activationCode,
                             onValueChange = { activationCode = it },
-                            label = { Text("کد امضاشده برای ارسال به مشتری") },
+                            label = { Text("کد کوتاه فعال‌سازی برای ارسال به مشتری") },
                             modifier = Modifier.fillMaxWidth(), minLines = 4, readOnly = true
                         )
-                        Text("کد را کامل کپی و برای مشتری پیامک کنید. ممکن است به چند پیامک متوالی تقسیم شود.", color = Color(0xFFFFCC80))
+                        Text("کد کوتاه GR2 را کپی و مستقیم برای مشتری پیامک یا در واتساپ ارسال کنید؛ نیازی به فایل مجوز نیست.", color = Color(0xFFFFCC80))
                     }
                     Button(
                         onClick = {
@@ -333,7 +349,7 @@ private fun IssuerScreen() {
                         },
                         enabled = pendingLicense != null && keyMatchesVault, modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Filled.Save, null); Spacer(Modifier.width(8.dp)); Text("ذخیره فایل مجوز مشتری")
+                        Icon(Icons.Filled.Save, null); Spacer(Modifier.width(8.dp)); Text("ذخیره نسخه فایل (روش جایگزین)")
                     }
                 }
             }
