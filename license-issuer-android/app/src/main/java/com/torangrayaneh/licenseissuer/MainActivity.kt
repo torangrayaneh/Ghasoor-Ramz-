@@ -64,11 +64,7 @@ private fun ensureSellerKey(): java.security.PrivateKey {
         )
         generator.generateKeyPair()
     }
-    val certificate = ks.getCertificate(KEY_ALIAS) ?: error("گواهی کلید فروشنده پیدا نشد.")
-    val actualPublicKey = Base64.encodeToString(certificate.publicKey.encoded, Base64.NO_WRAP)
-    require(actualPublicKey == EXPECTED_PUBLIC_KEY_B64) {
-        "کلید فروشنده با نسخه اصلی هماهنگ نیست. عنوان بالای برنامه را چند ثانیه نگه دارید، کلید عمومی را کپی و برای هماهنگ‌سازی ارسال کنید."
-    }
+    ks.getCertificate(KEY_ALIAS) ?: error("گواهی کلید فروشنده پیدا نشد.")
     return ks.getKey(KEY_ALIAS, null) as? java.security.PrivateKey
         ?: error("کلید خصوصی فروشنده در Android Keystore در دسترس نیست.")
 }
@@ -164,7 +160,7 @@ private fun IssuerScreen() {
     LaunchedEffect(Unit) {
         ready = try {
             ensureSellerKey()
-            status = "کلید فروشنده با نسخه اصلی گاوصندوق هماهنگ است؛ آماده صدور کد هستید."
+            status = "کلید فروشنده آماده است. برای هماهنگ‌سازی، عنوان بالای برنامه را نگه دارید و کلید عمومی را کپی و ارسال کنید."
             true
         } catch (e: Exception) {
             status = e.localizedMessage ?: "کلید فروشنده آماده نیست."
