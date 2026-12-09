@@ -326,9 +326,22 @@ private class VaultStore(private val activity: FragmentActivity) {
             val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
             val relativePath = Environment.DIRECTORY_DOWNLOADS + "/GhasoorRamz/"
 
-            // Write to a new temporary MediaStore row first. The last known-good backup
-            // remains untouched until the new bytes have been read back and validated.
-            val tempName = "GhasoorRamz-AutoBackup-${System.currentTimeMillis()}.tmp"
+            // Use one fixed backup name. A pending temporary row is invisible to file
+            // browsers and is renamed only after the new backup has passed verification.
+            // Remove abandoned pending temp rows from interrupted earlier attempts.
+            resolver.query(
+                collection,
+                arrayOf(MediaStore.MediaColumns._ID),
+                "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=? AND ${MediaStore.MediaColumns.IS_PENDING}=1",
+                arrayOf("GhasoorRamz-AutoBackup-%", relativePath),
+                null
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    resolver.delete(android.content.ContentUris.withAppendedId(collection, cursor.getLong(0)), null, null)
+                }
+            }
+
+            val tempName = "GhasoorRamz-AutoBackup.tmp"
             val tempUri = resolver.insert(collection, ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, tempName)
                 put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
@@ -359,17 +372,19 @@ private class VaultStore(private val activity: FragmentActivity) {
                 }, null, null)
                 require(renamed > 0) { "ثبت نهایی فایل پشتیبان در Downloads ناموفق بود." }
 
-                // Only after the new backup is fully verified do we remove older copies.
+                // Keep exactly one visible backup. This also removes legacy duplicate names
+                // such as "(1)", "copy 1", or timestamped backups from earlier app versions.
                 resolver.query(
                     collection,
-                    arrayOf(MediaStore.MediaColumns._ID),
-                    "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?",
-                    arrayOf(fileName, relativePath),
+                    arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.IS_PENDING),
+                    "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?",
+                    arrayOf("GhasoorRamz-AutoBackup%", relativePath),
                     null
                 )?.use { cursor ->
+                    val idColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
                     while (cursor.moveToNext()) {
-                        val oldUri = android.content.ContentUris.withAppendedId(collection, cursor.getLong(0))
-                        if (oldUri != tempUri) resolver.delete(oldUri, null, null)
+                        val candidate = android.content.ContentUris.withAppendedId(collection, cursor.getLong(idColumn))
+                        if (candidate != tempUri) resolver.delete(candidate, null, null)
                     }
                 }
             } catch (e: Exception) {
