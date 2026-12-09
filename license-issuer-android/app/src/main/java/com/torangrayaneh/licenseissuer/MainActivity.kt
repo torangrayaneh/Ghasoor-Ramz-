@@ -33,6 +33,7 @@ import java.util.UUID
 private const val KEY_ALIAS = "ghasoor_license_issuer_rsa_v1"
 private const val PRODUCT_ID = "ghasoor-ramz"
 private const val EXPECTED_APP_ID = "com.torangrayaneh.ghasoor"
+private const val EXPECTED_PUBLIC_KEY_B64 = "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAxUceTMwxH8h8otODPsIQkeX4vRtLBCgeftZM7PB6ckRbotp9KmjhRgdrnXb5NA7grs+ZPIaB8yzKX+n0o9rn9Jk9ubJUe3RDWFQAB63cC3WJhtV0lLRS7r/PKeNkD5FofMaZNmrhgsSKV9JgcTPL7FZETUOv4PnLUecuZmmy058khl6IemPm8yPzfyM0j2RiSqn0mPB0/S3uelzXN3zikzmaza/3AucnXGRTjvyNu0F3uEIZ4MrPxNcHbccjuvNViccvlvM1ni6uaqrUAdAJklF3qPeghkNI0u7OWUIfor0Z/4d3YX0pmGiWlqCxGAeEWvmsSlkUsGJq0cp+0pvwc7RfGXEyFNUVZ6pl9aR/axvj0NBP3apCpg1QXhQcYAu7FsbegqSd5eRZnnhlTwD2qB/3UUslGBZbWapWrI2toVJomPLS6YI6hk97nDesuRIqgNXiQe2RKQNyw/AafBG6VYDr3X5Iso2T+qGCLXGWcUr2jtyN1HJnORerATBgbF6RAgMBAAE="
 
 private val Ink = Color(0xFF0B1220)
 private val Panel = Color(0xFF172235)
@@ -47,32 +48,20 @@ class MainActivity : ComponentActivity() {
 
 private fun keyStore(): KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
-/** Create the seller RSA key exactly once on this phone. The private key never leaves Android Keystore. */
+/** Load only the provisioned seller key and verify it matches the vault's pinned public key. */
 private fun ensureSellerKey(): java.security.PrivateKey {
     val ks = keyStore()
-    if (!ks.containsAlias(KEY_ALIAS)) {
-        val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, "AndroidKeyStore")
-        generator.initialize(
-            KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
-                KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY
-            )
-                .setKeySize(3072)
-                .setDigests(KeyProperties.DIGEST_SHA256)
-                .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1)
-                .setUserAuthenticationRequired(false)
-                .build()
-        )
-        generator.generateKeyPair()
+    require(ks.containsAlias(KEY_ALIAS)) {
+        "کلید خصوصی فروشنده روی این گوشی پیدا نشد. بدون کلید متناظر، صدور کد معتبر ممکن نیست."
+    }
+    val certificate = ks.getCertificate(KEY_ALIAS)
+        ?: error("گواهی کلید فروشنده پیدا نشد.")
+    val actualPublicKey = Base64.encodeToString(certificate.publicKey.encoded, Base64.NO_WRAP)
+    require(actualPublicKey == EXPECTED_PUBLIC_KEY_B64) {
+        "کلید خصوصی این لایسنس‌ساز با نسخه فعلی گاوصندوق هماهنگ نیست؛ هیچ کد نامعتبری صادر نشد."
     }
     return ks.getKey(KEY_ALIAS, null) as? java.security.PrivateKey
         ?: error("کلید خصوصی فروشنده در Android Keystore در دسترس نیست.")
-}
-
-private fun sellerPublicKeyBase64(): String {
-    val certificate = keyStore().getCertificate(KEY_ALIAS)
-        ?: error("گواهی کلید فروشنده پیدا نشد.")
-    return Base64.encodeToString(certificate.publicKey.encoded, Base64.NO_WRAP)
 }
 
 private fun decodeSmsRequest(message: String): ByteArray {
@@ -158,12 +147,10 @@ private fun IssuerScreen() {
     var activationCode by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("کد درخواست مشتری را وارد کنید.") }
     var ready by remember { mutableStateOf(false) }
-    var publicKeyText by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         ready = try {
             ensureSellerKey()
-            publicKeyText = sellerPublicKeyBase64()
             status = "کلید فروشنده روی این گوشی ایجاد و ذخیره شد. کلید عمومی را برای ساخت نسخه هماهنگ گاوصندوق کپی کنید."
             true
         } catch (e: Exception) {
@@ -197,10 +184,7 @@ private fun IssuerScreen() {
                 style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text("صدور کد فعال‌سازی اختصاصی؛ ساده و مستقیم", color = Color(0xFFD7DFEA))
 
-            // Keep the public-key action immediately visible; it is required only
-            // when synchronizing the issuer with a newly built vault app.
-            if (publicKeyText.isNotBlank()) {
-                Card(colors = CardDefaults.cardColors(containerColor = Panel),
+            Card(colors = CardDefaults.cardColors(containerColor = Panel),
                     shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.fillMaxWidth().padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -208,7 +192,6 @@ private fun IssuerScreen() {
                         Text("برای هماهنگ‌سازی نسخه اصلی گاوصندوق؛ این کلید را در کادر فعال‌سازی برنامه اصلی وارد نکنید.",
                             color = Color(0xFFD7DFEA), style = MaterialTheme.typography.bodySmall)
                         OutlinedTextField(
-                            value = publicKeyText,
                             onValueChange = {},
                             readOnly = true,
                             modifier = Modifier.fillMaxWidth(),
@@ -217,7 +200,6 @@ private fun IssuerScreen() {
                         )
                         Button(
                             onClick = {
-                                clipboard.setText(AnnotatedString(publicKeyText))
                                 status = "کلید عمومی کپی شد."
                             },
                             modifier = Modifier.fillMaxWidth()
@@ -280,7 +262,7 @@ private fun IssuerScreen() {
             }
             Text(status, color = if (ready) Gold else Color(0xFFFFCC80),
                 modifier = Modifier.fillMaxWidth())
-            Text("این کلید فقط یک‌بار روی همین گوشی ساخته می‌شود. برنامه را حذف نکنید و داده‌های آن را پاک نکنید؛ در غیر این صورت کلید خصوصی از دست می‌رود.",
+            Text("کلید خصوصی فقط روی گوشی فروشنده و در Android Keystore نگهداری می‌شود. برنامه را حذف نکنید و داده‌های آن را پاک نکنید؛ در غیر این صورت کلید خصوصی ممکن است از دست برود.",
                 color = Color(0xFF9AA8BC), style = MaterialTheme.typography.bodySmall)
         }
     }
