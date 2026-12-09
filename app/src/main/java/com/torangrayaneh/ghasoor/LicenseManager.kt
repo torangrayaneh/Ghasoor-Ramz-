@@ -135,6 +135,7 @@ class LicenseManager(context: Context) {
 
     private fun importLicenseParts(payload: String, signature: String): String {
         val license = verifyAndRead(payload, signature)
+            ?: throw SecurityException("اعتبارسنجی مجوز ناموفق بود؛ اطلاعات مجوز قابل خواندن نیست.")
         val saved = prefs.edit().putString("license_payload", payload)
             .putString("license_signature", signature).commit()
         if (!saved) throw IllegalStateException("ذخیره مجوز در حافظه برنامه ناموفق بود؛ فضای خالی گوشی را بررسی کنید.")
