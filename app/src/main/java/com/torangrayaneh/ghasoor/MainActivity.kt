@@ -1216,6 +1216,18 @@ private enum class VaultTab(val title: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun VaultApp(activity: MainActivity) {
+    val licenseManager = remember { LicenseManager(activity) }
+    var licensed by remember { mutableStateOf(licenseManager.isLicensed()) }
+    if (!licensed) {
+        LicenseActivationScreen(licenseManager) { licensed = licenseManager.isLicensed() }
+        return
+    }
+    VaultMainApp(activity)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VaultMainApp(activity: MainActivity) {
     val store = remember { VaultStore(activity) }
     var hasMaster by remember { mutableStateOf(store.hasMaster()) }
     var unlocked by remember { mutableStateOf(false) }
