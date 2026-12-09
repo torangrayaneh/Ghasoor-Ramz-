@@ -1,20 +1,14 @@
 package com.torangrayaneh.ghasoor
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.util.Base64
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -189,7 +183,7 @@ class LicenseManager(context: Context) {
     }
 
     companion object {
-        private const val PUBLIC_KEY_B64 = "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAzJa2T1Zb6IC8G1fJCgsBhy9FjvlSFVTZIkNr5ulzIlWKk+MnK25u4UnY/D740TYBwSIN9hmDj5bRMQMEqeXA35JGPUv2Rk2OgY81453gH4fSYGJIWeQBkjflq1FSd3ys8zoouTvs2XtczhHwqw+X2tkjOUJGhrc1TftK/V13svLeoEduFdjpn+jfhKTdOWz/+/jd6F8KmB025Xkm7H7mx22kuUSUGQi4B4EW1XgkSGm+47QBf/yx22DEOLLKDM3P3aABDmNZhwtqxZoPi3NWnV2Sckiy4oUzyGn76GbFdedKX2SZmJwhuJmxI9umrpuKC71RvaD3szWSRWoj9LJ1C0YXNUSr+JxyyAT5KDnhcWOXF2Ecuw6aYm+MajP5tPImr1HXiW3eNsMSAxz+Whxl4HrR2jQUXMKGa6Xj0Oaf+STO/MnFjNr7x3EW5aMnIhZ67AUX0zD+AQYsbkNLMYzyXSuysVI6IWqTeQNEfuze9gleLawGiwtzPQNeORoKeE1vAgMBAAE="
+        private const val PUBLIC_KEY_B64 = "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAxUceTMwxH8h8otODPsIQkeX4vRtLBCgeftZM7PB6ckRbotp9KmjhRgdrnXb5NA7grs+ZPIaB8yzKX+n0o9rn9Jk9ubJUe3RDWFQAB63cC3WJhtV0lLRS7r/PKeNkD5FofMaZNmrhgsSKV9JgcTPL7FZETUOv4PnLUecuZmmy058khl6IemPm8yPzfyM0j2RiSqn0mPB0/S3uelzXN3zikzmaza/3AucnXGRTjvyNu0F3uEIZ4MrPxNcHbccjuvNViccvlvM1ni6uaqrUAdAJklF3qPeghkNI0u7OWUIfor0Z/4d3YX0pmGiWlqCxGAeEWvmsSlkUsGJq0cp+0pvwc7RfGXEyFNUVZ6pl9aR/axvj0NBP3apCpg1QXhQcYAu7FsbegqSd5eRZnnhlTwD2qB/3UUslGBZbWapWrI2toVJomPLS6YI6hk97nDesuRIqgNXiQe2RKQNyw/AafBG6VYDr3X5Iso2T+qGCLXGWcUr2jtyN1HJnORerATBgbF6RAgMBAAE="
     }
 }
 
@@ -202,85 +196,6 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
     var customerName by remember { mutableStateOf("") }
     var mobileNumber by remember { mutableStateOf("") }
 
-    val createRequest = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri != null) {
-            try {
-                val requestText = licenseManager.createDeviceRequest(customerName, mobileNumber)
-                // The issuer parses the request with JSON.parse; the file must
-                // contain the JSON object only, without headers or extra text.
-                val requestBytes = requestText.toByteArray(Charsets.UTF_8)
-                // Prefer the standard SAF output stream. Several Android document
-                // providers return a zero-byte placeholder for file-descriptor writes.
-                // "wt" explicitly truncates an existing document before writing.
-                var writeError: Exception? = null
-                try {
-                    val output = context.contentResolver.openOutputStream(uri, "wt")
-                        ?: throw IllegalStateException("امکان بازکردن فایل برای نوشتن وجود ندارد.")
-                    output.use { stream ->
-                        stream.write(requestBytes)
-                        stream.flush()
-                    }
-                } catch (e: Exception) {
-                    writeError = e
-                    // Provider fallback: use a truncating read/write descriptor.
-                    try {
-                        val descriptor = context.contentResolver.openFileDescriptor(uri, "rwt")
-                            ?: throw IllegalStateException("امکان بازکردن فایل برای نوشتن وجود ندارد.")
-                        descriptor.use { pfd ->
-                            java.io.FileOutputStream(pfd.fileDescriptor).use { stream ->
-                                stream.write(requestBytes)
-                                stream.flush()
-                                stream.fd.sync()
-                            }
-                        }
-                    } catch (fallback: Exception) {
-                        throw IllegalStateException(
-                            "نوشتن فایل درخواست ناموفق بود: ${fallback.localizedMessage ?: writeError?.localizedMessage ?: "خطای ذخیره‌سازی"}",
-                            fallback
-                        )
-                    }
-                }
-
-                // Reopen and validate the actual saved document. Never show success
-                // unless every required field is present and the complete JSON parses.
-                val savedBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    ?: throw IllegalStateException("فایل ذخیره شد اما امکان بررسی دوباره آن وجود ندارد.")
-                if (savedBytes.size != requestBytes.size || !savedBytes.contentEquals(requestBytes)) {
-                    throw IllegalStateException("حجم فایل ذخیره‌شده با اطلاعات درخواست برابر نیست؛ فایل صفر یا ناقص است. محل ذخیره را روی حافظه داخلی گوشی انتخاب کنید.")
-                }
-                val savedJson = try {
-                    JSONObject(String(savedBytes, Charsets.UTF_8))
-                } catch (_: Exception) {
-                    throw IllegalStateException("محتوای فایل درخواست JSON معتبر نیست؛ فایل ارسال نشود.")
-                }
-                val savedDeviceId = savedJson.optString("deviceId")
-                if (savedDeviceId.length < 20 ||
-                    savedJson.optString("requestId").isBlank() ||
-                    savedJson.optInt("schemaVersion") != 1 ||
-                    savedJson.optString("productId") != "ghasoor-ramz" ||
-                    savedJson.optString("applicationId") != context.packageName
-                ) {
-                    throw IllegalStateException("محتوای فایل ذخیره‌شده ناقص یا نامعتبر است؛ فایل ارسال نشود.")
-                }
-                message = "درخواست دستگاه با موفقیت ذخیره و بررسی شد (" + savedBytes.size + " بایت). فایل را برای فروشنده ارسال کنید."
-            } catch (e: Exception) { message = e.localizedMessage ?: "ساخت فایل درخواست ناموفق بود." }
-        }
-    }
-    val openLicense = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            working = true
-            try {
-                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    ?: throw IllegalStateException("خواندن فایل مجوز ممکن نشد.")
-                message = licenseManager.importLicense(bytes)
-                onActivated()
-            } catch (e: Exception) {
-                message = e.localizedMessage ?: "فایل مجوز معتبر نیست."
-            } finally { working = false }
-        }
-    }
 
     Box(Modifier.fillMaxSize().background(Color(0xFF0B1220)).padding(16.dp), contentAlignment = Alignment.TopCenter) {
         Column(
@@ -300,25 +215,6 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
             OutlinedTextField(value = mobileNumber, onValueChange = { mobileNumber = it },
                 label = { Text("شماره موبایل مالک") }, placeholder = { Text("09xxxxxxxxx") },
                 singleLine = true, modifier = Modifier.fillMaxWidth(), enabled = !working)
-            Button(
-                onClick = {
-                    try {
-                        val request = licenseManager.createDeviceRequest(customerName, mobileNumber)
-                        val encoded = Base64.encodeToString(request.toByteArray(Charsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-                        val body = "GR-REQ:" + encoded
-                        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:09202209190")).putExtra("sms_body", body)
-                        context.startActivity(intent)
-                        message = "پیامک درخواست آماده شد؛ ارسال آن را در برنامه پیامک تأیید کن."
-                    } catch (e: Exception) {
-                        message = e.localizedMessage ?: "ساخت پیامک درخواست ناموفق بود."
-                    }
-                },
-                enabled = !working && customerName.trim().length >= 3 && mobileNumber.filter { it.isDigit() }.length >= 11,
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD6B36A), contentColor = Color(0xFF0B1220))
-            ) {
-                Text("۱. ثبت مشخصات و ارسال درخواست پیامکی", fontWeight = FontWeight.Bold)
-            }
             OutlinedTextField(
                 value = activationCode,
                 onValueChange = { activationCode = it },
@@ -348,23 +244,6 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
                 enabled = !working && activationCode.isNotBlank(),
                 modifier = Modifier.fillMaxWidth()
             ) { Text("۲. ثبت کد کوتاه و فعال‌سازی آفلاین") }
-            Button(
-                onClick = { createRequest.launch("GhasoorRamz-Activation-Request.json") },
-                enabled = !working, modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD6B36A), contentColor = Color(0xFF0B1220))
-            ) {
-                Icon(Icons.Filled.FileDownload, null)
-                Spacer(Modifier.width(8.dp))
-                Text("روش جایگزین: ساخت فایل درخواست دستگاه", fontWeight = FontWeight.Bold)
-            }
-            OutlinedButton(
-                onClick = { openLicense.launch(arrayOf("*/*")) },
-                enabled = !working, modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Filled.FileOpen, null)
-                Spacer(Modifier.width(8.dp))
-                Text("روش جایگزین: انتخاب فایل مجوز")
-            }
             if (working) CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
             if (message.isNotBlank()) Text(message, color = if (message.contains("موفق") || message.contains("ساخته شد")) Color(0xFFD6B36A) else MaterialTheme.colorScheme.error)
             Text(
