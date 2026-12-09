@@ -23,12 +23,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import org.json.JSONObject
-import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.Signature
-import java.security.spec.RSAKeyGenParameterSpec
 import java.util.UUID
-import javax.security.auth.x500.X500Principal
 
 private const val KEY_ALIAS = "ghasoor_license_issuer_rsa_v1"
 private const val PRODUCT_ID = "ghasoor-ramz"
@@ -47,27 +44,22 @@ class MainActivity : ComponentActivity() {
 
 private fun keyStore(): KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
-private fun ensureSigningKey(): String {
+/** Load only the provisioned seller key. Never create a random replacement:
+ * its public half would not match the verification key embedded in customer APKs.
+ */
+private fun requireSellerSigningKey(): java.security.PrivateKey {
     val ks = keyStore()
-    if (!ks.containsAlias(KEY_ALIAS)) {
-        val generator = KeyPairGenerator.getInstance("RSA", "AndroidKeyStore")
-        val spec = android.security.keystore.KeyGenParameterSpec.Builder(
-            KEY_ALIAS,
-            android.security.keystore.KeyProperties.PURPOSE_SIGN
-        ).setDigests(android.security.keystore.KeyProperties.DIGEST_SHA256)
-            .setAlgorithmParameterSpec(RSAKeyGenParameterSpec(3072, RSAKeyGenParameterSpec.F4))
-            .setCertificateSubject(X500Principal("CN=GhasoorRamz License Issuer"))
-            .setCertificateSerialNumber(java.math.BigInteger.valueOf(System.currentTimeMillis()))
-            .setCertificateNotBefore(java.util.Date())
-            .setCertificateNotAfter(java.util.Date(System.currentTimeMillis() + 20L * 365 * 24 * 60 * 60 * 1000))
-            .setRandomizedEncryptionRequired(false)
-            .build()
-        generator.initialize(spec)
-        generator.generateKeyPair()
+    require(ks.containsAlias(KEY_ALIAS)) {
+        "کلید اصلی فروشنده روی این گوشی پیدا نشد. برای جلوگیری از صدور کدهای غیرقابل‌فعال‌سازی، کلید جدید ساخته نشد. از همان گوشی و نصب قبلی لایسنس‌ساز استفاده کنید."
     }
-    val cert = ks.getCertificate(KEY_ALIAS) ?: error("کلید امضا در گوشی ساخته نشد.")
-    val actualPublicKey = Base64.encodeToString(cert.publicKey.encoded, Base64.NO_WRAP)
-    return actualPublicKey
+    val certificate = ks.getCertificate(KEY_ALIAS)
+        ?: error("گواهی کلید فروشنده در Android Keystore پیدا نشد.")
+    val actualPublicKey = Base64.encodeToString(certificate.publicKey.encoded, Base64.NO_WRAP)
+    require(actualPublicKey == EXPECTED_PUBLIC_KEY_B64) {
+        "کلید امن این گوشی با کلید تأیید APK گاوصندوق یکسان نیست؛ صدور متوقف شد تا کد اشتباه برای مشتری ساخته نشود."
+    }
+    return ks.getKey(KEY_ALIAS, null) as? java.security.PrivateKey
+        ?: error("کلید خصوصی فروشنده در Android Keystore در دسترس نیست.")
 }
 
 private fun decodeSmsRequest(message: String): ByteArray {
@@ -107,21 +99,14 @@ private fun compactActivationCode(certificateBytes: ByteArray): String {
     return "GR2:$payloadPart.$signature"
 }
 
-private fun issueLicense(requestBytes: ByteArray, customerName: String): ByteArray {
-    val activePublicKey = Base64.encodeToString(
-        keyStore().getCertificate(KEY_ALIAS)?.publicKey?.encoded
-            ?: error("کلید عمومی فروشنده پیدا نشد؛ ابتدا کلید را بسازید."),
-        Base64.NO_WRAP
-    )
-    require(activePublicKey == EXPECTED_PUBLIC_KEY_B64) {
-        "کلید فروشنده ساخته شد، اما هنوز کلید عمومی آن در نسخه فعلی گاوصندوق ثبت نشده است. ابتدا کلید عمومی را ذخیره و برای به‌روزرسانی برنامه اصلی ارسال کنید؛ سپس مجوز صادر کنید."
-    }
+private fun issueLicense(requestBytes: ByteArray): ByteArray {
+    val signingKey = requireSellerSigningKey()
     val request = parseRequestDocument(requestBytes)
     require(request.optInt("schemaVersion") == 1) { "نسخه قالب درخواست پشتیبانی نمی‌شود." }
     require(request.optString("productId") == PRODUCT_ID) { "این درخواست مربوط به گاوصندوق رمز من نیست." }
     require(request.optString("applicationId") == EXPECTED_APP_ID) { "شناسه برنامه درخواست معتبر نیست." }
     val deviceId = request.optString("deviceId")
-    require(deviceId.length >= 20) { "شناسه دستگاه ناقص است؛ فایل درخواست را دوباره از برنامه بسازید." }
+    require(deviceId.length >= 20) { "شناسه دستگاه ناقص است؛ درخواست را دوباره از برنامه بسازید." }
     require(request.optString("requestId").isNotBlank()) { "شناسه درخواست وجود ندارد." }
     val registeredName = request.optString("customerName").trim()
     val registeredPhone = request.optString("mobileNumber").trim()
@@ -141,43 +126,47 @@ private fun issueLicense(requestBytes: ByteArray, customerName: String): ByteArr
         .toByteArray(Charsets.UTF_8)
 
     val signer = Signature.getInstance("SHA256withRSA")
-    signer.initSign(keyStore().getKey(KEY_ALIAS, null) as java.security.PrivateKey)
+    signer.initSign(signingKey)
     signer.update(payload)
     val signatureBytes = signer.sign()
-    // Verify immediately with the exact public key embedded in the vault app.
     val verifier = Signature.getInstance("SHA256withRSA")
     verifier.initVerify(keyStore().getCertificate(KEY_ALIAS).publicKey)
     verifier.update(payload)
-    require(verifier.verify(signatureBytes)) { "بررسی داخلی امضای RSA ناموفق بود؛ فایل مجوز صادر نشد." }
+    require(verifier.verify(signatureBytes)) { "بررسی داخلی امضای RSA ناموفق بود؛ کد صادر نشد." }
     val certificate = JSONObject()
         .put("payload", Base64.encodeToString(payload, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING))
         .put("signature", Base64.encodeToString(signatureBytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING))
-    return certificate.toString(2).toByteArray(Charsets.UTF_8)
+    return certificate.toString().toByteArray(Charsets.UTF_8)
 }
-
 @Composable
 private fun IssuerScreen() {
-    val context = androidx.compose.ui.platform.LocalContext.current
     val clipboard = LocalClipboardManager.current
-    var message by remember { mutableStateOf("ابتدا کلید فروشنده را آماده کنید؛ سپس کد درخواست مشتری را وارد کنید.") }
-    var publicKey by remember { mutableStateOf("") }
-    var keyMatchesVault by remember { mutableStateOf(false) }
-    var activationCode by remember { mutableStateOf("") }
-    var customerName by remember { mutableStateOf("") }
     var customerRequestCode by remember { mutableStateOf("") }
+    var activationCode by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("کد درخواست مشتری را وارد کنید.") }
+    var ready by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        ready = try {
+            requireSellerSigningKey()
+            true
+        } catch (e: Exception) {
+            status = e.localizedMessage ?: "کلید فروشنده آماده نیست."
+            false
+        }
+    }
 
     fun generateActivationCode() {
         try {
             val requestBytes = decodeSmsRequest(customerRequestCode)
-            val request = parseRequestDocument(requestBytes)
-            customerName = request.optString("customerName").trim()
-            val license = issueLicense(requestBytes, customerName)
-            activationCode = compactActivationCode(license)
-            require(activationCode.startsWith("GR2:")) { "ساخت کد کوتاه فعال‌سازی ناموفق بود." }
-            message = "کد فعال‌سازی آماده است؛ آن را کپی و برای مشتری ارسال کنید."
+            val license = issueLicense(requestBytes)
+            val generated = compactActivationCode(license)
+            require(generated.startsWith("GR2:")) { "ساخت کد کوتاه فعال‌سازی ناموفق بود." }
+            activationCode = generated
+            status = "کد فعال‌سازی اختصاصی مشتری آماده شد."
         } catch (e: Exception) {
             activationCode = ""
-            message = e.localizedMessage ?: "صدور کد فعال‌سازی ناموفق بود."
+            status = e.localizedMessage ?: "صدور کد فعال‌سازی ناموفق بود."
         }
     }
 
@@ -185,113 +174,65 @@ private fun IssuerScreen() {
         Column(
             Modifier.fillMaxSize().background(Ink).verticalScroll(rememberScrollState()).padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Icon(Icons.Filled.Security, null, tint = Gold, modifier = Modifier.size(58.dp))
-            Text("لایسنس‌ساز گاوصندوق", color = Gold, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("صدور کد فعال‌سازی کوتاه؛ بدون ساخت فایل خروجی", color = Color(0xFFD7DFEA))
+            Icon(Icons.Filled.Security, null, tint = Gold, modifier = Modifier.size(52.dp))
+            Text("لایسنس‌ساز گاوصندوق", color = Gold,
+                style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("صدور کد فعال‌سازی اختصاصی؛ ساده و مستقیم", color = Color(0xFFD7DFEA))
 
-            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("۱. آماده‌سازی کلید فروشنده", color = Gold, fontWeight = FontWeight.Bold)
-                    Text("این مرحله فقط یک‌بار روی همین گوشی انجام می‌شود.", color = Color.LightGray)
-                    Button(onClick = {
-                        try {
-                            publicKey = ensureSigningKey()
-                            keyMatchesVault = publicKey == EXPECTED_PUBLIC_KEY_B64
-                            message = if (keyMatchesVault) {
-                                "کلید فروشنده آماده و با گاوصندوق سازگار است."
-                            } else {
-                                "کلید فروشنده با کلید ثبت‌شده در APK گاوصندوق یکسان نیست؛ ابتدا باید کلید عمومی همین گوشی در نسخه جدید گاوصندوق ثبت شود."
-                            }
-                        } catch (e: Exception) {
-                            message = e.localizedMessage ?: "آماده‌سازی کلید ناموفق بود."
-                        }
-                    }, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Filled.Key, null); Spacer(Modifier.width(8.dp)); Text("آماده‌سازی / بازیابی کلید")
-                    }
-                    if (publicKey.isNotBlank()) {
-                        Text(
-                            if (keyMatchesVault) "آماده صدور کد مشتری"
-                            else "کلید این گوشی هنوز در APK گاوصندوق ثبت نشده است.",
-                            color = if (keyMatchesVault) Gold else Color(0xFFFFCC80)
-                        )
-                        OutlinedTextField(
-                            value = publicKey,
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text("کلید عمومی همین گوشی") },
-                            modifier = Modifier.fillMaxWidth(),
-                            minLines = 3
-                        )
-                        Button(
-                            onClick = {
-                                clipboard.setText(AnnotatedString(publicKey))
-                                message = "کلید عمومی کپی شد؛ آن را برای هماهنگ‌سازی نسخه گاوصندوق ارسال کنید."
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Filled.Save, null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("کپی کلید عمومی برای هماهنگ‌سازی")
-                        }
-                    }
-                }
-            }
-
-            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("۲. صدور کد مشتری", color = Gold, fontWeight = FontWeight.Bold)
-                    Text("کد درخواست GR-REQ که مشتری برای شما فرستاده است را در این کادر وارد یا جای‌گذاری کنید.", color = Color.LightGray)
+            Card(colors = CardDefaults.cardColors(containerColor = Panel),
+                shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("۱. ورود کد مشتری", color = Gold, fontWeight = FontWeight.Bold)
                     OutlinedTextField(
                         value = customerRequestCode,
                         onValueChange = { customerRequestCode = it; activationCode = "" },
-                        enabled = keyMatchesVault,
-                        label = { Text("کد درخواست مشتری") },
-                        placeholder = { Text("GR-REQ:...") },
+                        label = { Text("کد درخواست مشتری (GR-REQ)") },
+                        placeholder = { Text("کد ارسالی مشتری را اینجا جای‌گذاری کنید") },
                         modifier = Modifier.fillMaxWidth(),
                         minLines = 4,
                         maxLines = 7
                     )
                     Button(
                         onClick = { generateActivationCode() },
-                        enabled = keyMatchesVault && customerRequestCode.isNotBlank(),
+                        enabled = ready && customerRequestCode.isNotBlank(),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Filled.Key, null); Spacer(Modifier.width(8.dp)); Text("تولید کد فعال‌سازی")
+                        Icon(Icons.Filled.Key, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("۲. تولید کلید فعال‌سازی")
                     }
                     if (activationCode.isNotBlank()) {
+                        HorizontalDivider(color = Color(0xFF344158))
+                        Text("کد آماده ارسال به همین مشتری", color = Gold, fontWeight = FontWeight.Bold)
                         OutlinedTextField(
                             value = activationCode,
                             onValueChange = {},
-                            label = { Text("کد فعال‌سازی مشتری") },
+                            readOnly = true,
                             modifier = Modifier.fillMaxWidth(),
                             minLines = 4,
-                            readOnly = true
+                            maxLines = 8
                         )
-                        Button(
+                        OutlinedButton(
                             onClick = {
                                 clipboard.setText(AnnotatedString(activationCode))
-                                message = "کد کامل کپی شد؛ آن را برای مشتری پیامک یا در واتساپ ارسال کنید."
+                                status = "کد فعال‌سازی کپی شد؛ برای مشتری ارسال کنید."
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Filled.Save, null); Spacer(Modifier.width(8.dp)); Text("کپی کد برای ارسال به مشتری")
+                            Icon(Icons.Filled.Save, null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("کپی کد فعال‌سازی")
                         }
-                        Text("نام مشتری: $customerName", color = Color(0xFFD7DFEA))
                     }
-                    Text(
-                        if (keyMatchesVault) "وضعیت: آماده دریافت کد درخواست مشتری"
-                        else "وضعیت: ابتدا کلید فروشنده را آماده و با APK گاوصندوق هماهنگ کنید.",
-                        color = if (keyMatchesVault) Gold else Color(0xFFFFCC80)
-                    )
                 }
             }
-            Text(message, color = Gold, modifier = Modifier.fillMaxWidth())
-            Text(
-                "مشتری کد GR-REQ را برای شما می‌فرستد؛ شما کد GR2 را کپی و برای همان مشتری ارسال می‌کنید. مشتری کد GR2 را در گاوصندوق وارد می‌کند. نیازی به فایل TXT یا JSON نیست.",
-                color = Color(0xFF9AA8BC), style = MaterialTheme.typography.bodySmall
-            )
+            Text(status, color = if (ready) Gold else Color(0xFFFFCC80),
+                modifier = Modifier.fillMaxWidth())
+            Text("فقط کد GR-REQ مشتری را وارد کنید؛ کد GR2 را کپی و برای همان مشتری بفرستید. نیازی به فایل یا تنظیمات اضافی نیست.",
+                color = Color(0xFF9AA8BC), style = MaterialTheme.typography.bodySmall)
         }
     }
 }
