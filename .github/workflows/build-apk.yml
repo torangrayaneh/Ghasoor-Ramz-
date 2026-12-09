@@ -3,6 +3,10 @@ name: Build Android APK
 on:
   # Debug builds are manual only; public releases must use the permanent signing key.
   workflow_dispatch:
+  push:
+    paths:
+      - 'app/src/main/java/com/torangrayaneh/ghasoor/LicenseManager.kt'
+      - '.github/workflows/build-apk.yml'
 
 permissions:
   contents: read
