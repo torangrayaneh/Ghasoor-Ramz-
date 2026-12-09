@@ -1,6 +1,8 @@
 package com.torangrayaneh.licenseissuer
 
 import android.os.Bundle
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -24,6 +26,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import org.json.JSONObject
 import java.security.KeyStore
+import java.security.KeyPairGenerator
 import java.security.Signature
 import java.util.UUID
 
@@ -44,22 +47,32 @@ class MainActivity : ComponentActivity() {
 
 private fun keyStore(): KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
-/** Load only the provisioned seller key. Never create a random replacement:
- * its public half would not match the verification key embedded in customer APKs.
- */
-private fun requireSellerSigningKey(): java.security.PrivateKey {
+/** Create the seller RSA key exactly once on this phone. The private key never leaves Android Keystore. */
+private fun ensureSellerKey(): java.security.PrivateKey {
     val ks = keyStore()
-    require(ks.containsAlias(KEY_ALIAS)) {
-        "کلید اصلی فروشنده روی این گوشی پیدا نشد. برای جلوگیری از صدور کدهای غیرقابل‌فعال‌سازی، کلید جدید ساخته نشد. از همان گوشی و نصب قبلی لایسنس‌ساز استفاده کنید."
-    }
-    val certificate = ks.getCertificate(KEY_ALIAS)
-        ?: error("گواهی کلید فروشنده در Android Keystore پیدا نشد.")
-    val actualPublicKey = Base64.encodeToString(certificate.publicKey.encoded, Base64.NO_WRAP)
-    require(actualPublicKey == EXPECTED_PUBLIC_KEY_B64) {
-        "کلید امن این گوشی با کلید تأیید APK گاوصندوق یکسان نیست؛ صدور متوقف شد تا کد اشتباه برای مشتری ساخته نشود."
+    if (!ks.containsAlias(KEY_ALIAS)) {
+        val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, "AndroidKeyStore")
+        generator.initialize(
+            KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY
+            )
+                .setKeySize(3072)
+                .setDigests(KeyProperties.DIGEST_SHA256)
+                .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1)
+                .setUserAuthenticationRequired(false)
+                .build()
+        )
+        generator.generateKeyPair()
     }
     return ks.getKey(KEY_ALIAS, null) as? java.security.PrivateKey
         ?: error("کلید خصوصی فروشنده در Android Keystore در دسترس نیست.")
+}
+
+private fun sellerPublicKeyBase64(): String {
+    val certificate = keyStore().getCertificate(KEY_ALIAS)
+        ?: error("گواهی کلید فروشنده پیدا نشد.")
+    return Base64.encodeToString(certificate.publicKey.encoded, Base64.NO_WRAP)
 }
 
 private fun decodeSmsRequest(message: String): ByteArray {
@@ -100,7 +113,7 @@ private fun compactActivationCode(certificateBytes: ByteArray): String {
 }
 
 private fun issueLicense(requestBytes: ByteArray): ByteArray {
-    val signingKey = requireSellerSigningKey()
+    val signingKey = ensureSellerKey()
     val request = parseRequestDocument(requestBytes)
     require(request.optInt("schemaVersion") == 1) { "نسخه قالب درخواست پشتیبانی نمی‌شود." }
     require(request.optString("productId") == PRODUCT_ID) { "این درخواست مربوط به گاوصندوق رمز من نیست." }
@@ -145,6 +158,7 @@ private fun IssuerScreen() {
     var activationCode by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("کد درخواست مشتری را وارد کنید.") }
     var ready by remember { mutableStateOf(false) }
+    var publicKeyText by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         ready = try {
@@ -229,9 +243,32 @@ private fun IssuerScreen() {
                     }
                 }
             }
+            if (publicKeyText.isNotBlank()) {
+                HorizontalDivider(color = Color(0xFF344158))
+                Text("کلید عمومی فروشنده (برای هماهنگ‌سازی نسخه گاوصندوق)", color = Gold, fontWeight = FontWeight.Bold)
+                OutlinedTextField(
+                    value = publicKeyText,
+                    onValueChange = {},
+                    readOnly = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 3,
+                    maxLines = 5
+                )
+                OutlinedButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(publicKeyText))
+                        status = "کلید عمومی کپی شد؛ آن را برای هماهنگ‌سازی نسخه گاوصندوق ارسال کنید."
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Filled.Save, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("کپی کلید عمومی")
+                }
+            }
             Text(status, color = if (ready) Gold else Color(0xFFFFCC80),
                 modifier = Modifier.fillMaxWidth())
-            Text("فقط کد GR-REQ مشتری را وارد کنید؛ کد GR2 را کپی و برای همان مشتری بفرستید. نیازی به فایل یا تنظیمات اضافی نیست.",
+            Text("این کلید فقط یک‌بار روی همین گوشی ساخته می‌شود. برنامه را حذف نکنید و داده‌های آن را پاک نکنید؛ در غیر این صورت کلید خصوصی از دست می‌رود.",
                 color = Color(0xFF9AA8BC), style = MaterialTheme.typography.bodySmall)
         }
     }
