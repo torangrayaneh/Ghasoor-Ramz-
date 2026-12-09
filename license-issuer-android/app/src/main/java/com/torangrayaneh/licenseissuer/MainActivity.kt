@@ -4,8 +4,6 @@ import android.os.Bundle
 import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -14,7 +12,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,8 +27,6 @@ import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.Signature
 import java.security.spec.RSAKeyGenParameterSpec
-import java.security.interfaces.RSAPublicKey
-import java.security.SecureRandom
 import java.util.UUID
 import javax.security.auth.x500.X500Principal
 
@@ -164,27 +159,25 @@ private fun issueLicense(requestBytes: ByteArray, customerName: String): ByteArr
 private fun IssuerScreen() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val clipboard = LocalClipboardManager.current
-    var message by remember { mutableStateOf("ابتدا کلید فروشنده را آماده کنید؛ سپس فایل درخواست مشتری را انتخاب کنید.") }
+    var message by remember { mutableStateOf("ابتدا کلید فروشنده را آماده کنید؛ سپس کد درخواست مشتری را وارد کنید.") }
     var publicKey by remember { mutableStateOf("") }
     var keyMatchesVault by remember { mutableStateOf(false) }
     var activationCode by remember { mutableStateOf("") }
     var customerName by remember { mutableStateOf("") }
+    var customerRequestCode by remember { mutableStateOf("") }
 
-    val requestPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            try {
-                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    ?: error("خواندن فایل درخواست ممکن نشد.")
-                val request = parseRequestDocument(bytes)
-                customerName = request.optString("customerName")
-                val license = issueLicense(bytes, customerName)
-                activationCode = compactActivationCode(license)
-                require(activationCode.startsWith("GR2:")) { "ساخت کد کوتاه فعال‌سازی ناموفق بود." }
-                message = "کد فعال‌سازی آماده است؛ فقط آن را کپی و برای مشتری ارسال کنید."
-            } catch (e: Exception) {
-                activationCode = ""
-                message = e.localizedMessage ?: "صدور کد فعال‌سازی ناموفق بود."
-            }
+    fun generateActivationCode() {
+        try {
+            val requestBytes = decodeSmsRequest(customerRequestCode)
+            val request = parseRequestDocument(requestBytes)
+            customerName = request.optString("customerName").trim()
+            val license = issueLicense(requestBytes, customerName)
+            activationCode = compactActivationCode(license)
+            require(activationCode.startsWith("GR2:")) { "ساخت کد کوتاه فعال‌سازی ناموفق بود." }
+            message = "کد فعال‌سازی آماده است؛ آن را کپی و برای مشتری ارسال کنید."
+        } catch (e: Exception) {
+            activationCode = ""
+            message = e.localizedMessage ?: "صدور کد فعال‌سازی ناموفق بود."
         }
     }
 
@@ -249,13 +242,23 @@ private fun IssuerScreen() {
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("۲. صدور کد مشتری", color = Gold, fontWeight = FontWeight.Bold)
-                    Text("فایل درخواست GR-REQ مشتری را انتخاب کنید. کد اختصاصی همان گوشی ساخته می‌شود.", color = Color.LightGray)
-                    Button(
-                        onClick = { requestPicker.launch(arrayOf("*/*")) },
+                    Text("کد درخواست GR-REQ که مشتری برای شما فرستاده است را در این کادر وارد یا جای‌گذاری کنید.", color = Color.LightGray)
+                    OutlinedTextField(
+                        value = customerRequestCode,
+                        onValueChange = { customerRequestCode = it; activationCode = "" },
                         enabled = keyMatchesVault,
+                        label = { Text("کد درخواست مشتری") },
+                        placeholder = { Text("GR-REQ:...") },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 4,
+                        maxLines = 7
+                    )
+                    Button(
+                        onClick = { generateActivationCode() },
+                        enabled = keyMatchesVault && customerRequestCode.isNotBlank(),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Filled.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text("انتخاب فایل درخواست مشتری")
+                        Icon(Icons.Filled.Key, null); Spacer(Modifier.width(8.dp)); Text("تولید کد فعال‌سازی")
                     }
                     if (activationCode.isNotBlank()) {
                         OutlinedTextField(
@@ -278,7 +281,7 @@ private fun IssuerScreen() {
                         Text("نام مشتری: $customerName", color = Color(0xFFD7DFEA))
                     }
                     Text(
-                        if (keyMatchesVault) "وضعیت: آماده انتخاب درخواست مشتری"
+                        if (keyMatchesVault) "وضعیت: آماده دریافت کد درخواست مشتری"
                         else "وضعیت: ابتدا کلید فروشنده را آماده و با APK گاوصندوق هماهنگ کنید.",
                         color = if (keyMatchesVault) Gold else Color(0xFFFFCC80)
                     )
@@ -286,7 +289,7 @@ private fun IssuerScreen() {
             }
             Text(message, color = Gold, modifier = Modifier.fillMaxWidth())
             Text(
-                "کد GR2 را مستقیم برای مشتری بفرستید؛ مشتری آن را در گاوصندوق وارد می‌کند. فایل TXT، JSON یا فایل مجوز لازم نیست.",
+                "مشتری کد GR-REQ را برای شما می‌فرستد؛ شما کد GR2 را کپی و برای همان مشتری ارسال می‌کنید. مشتری کد GR2 را در گاوصندوق وارد می‌کند. نیازی به فایل TXT یا JSON نیست.",
                 color = Color(0xFF9AA8BC), style = MaterialTheme.typography.bodySmall
             )
         }
