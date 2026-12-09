@@ -42,18 +42,22 @@ class LicenseManager(context: Context) {
         } catch (_: Exception) { false }
     }
 
-    fun createDeviceRequest(): String {
+    fun createDeviceRequest(fullName: String, mobileNumber: String): String {
+        val name = fullName.trim().replace(Regex("\\s+"), " ")
+        val phone = mobileNumber.trim().map { ch -> when (ch) {
+            '۰' -> '0'; '۱' -> '1'; '۲' -> '2'; '۳' -> '3'; '۴' -> '4'
+            '۵' -> '5'; '۶' -> '6'; '۷' -> '7'; '۸' -> '8'; '۹' -> '9'; else -> ch
+        } }.joinToString("")
+        require(name.length >= 3) { "نام و نام خانوادگی را کامل وارد کنید." }
+        require(Regex("^09[0-9]{9}$").matches(phone)) { "شماره موبایل باید با 09 شروع شود و ۱۱ رقم باشد." }
         val id = deviceId().trim()
         require(id.length >= 20) { "شناسه دستگاه معتبر نیست؛ امکان ساخت درخواست وجود ندارد." }
-        return JSONObject()
-            .put("schemaVersion", 1)
+        return JSONObject().put("schemaVersion", 1)
             .put("requestId", java.util.UUID.randomUUID().toString())
-            .put("productId", productId)
-            .put("applicationId", app.packageName)
-            .put("deviceId", id)
+            .put("productId", productId).put("applicationId", app.packageName)
+            .put("deviceId", id).put("customerName", name).put("mobileNumber", phone)
             .put("appVersion", BuildConfig.VERSION_NAME)
-            .put("requestCreatedAt", System.currentTimeMillis())
-            .toString(2)
+            .put("requestCreatedAt", System.currentTimeMillis()).toString(2)
     }
 
     fun importLicenseCode(code: String): String {
@@ -144,13 +148,15 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
     var message by remember { mutableStateOf("") }
     var working by remember { mutableStateOf(false) }
     var activationCode by remember { mutableStateOf("") }
+    var customerName by remember { mutableStateOf("") }
+    var mobileNumber by remember { mutableStateOf("") }
 
     val createRequest = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri != null) {
             try {
-                val requestText = licenseManager.createDeviceRequest()
+                val requestText = licenseManager.createDeviceRequest(customerName, mobileNumber)
                 // The issuer parses the request with JSON.parse; the file must
                 // contain the JSON object only, without headers or extra text.
                 val requestBytes = requestText.toByteArray(Charsets.UTF_8)
@@ -234,13 +240,19 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
             Icon(Icons.Filled.Shield, null, tint = Color(0xFFD6B36A), modifier = Modifier.size(58.dp))
             Text("مجوز استفاده از گاوصندوق", color = Color(0xFFF4F0E6), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text(
-                "درخواست را با سیم‌کارت خودت پیامک کن؛ پس از دریافت کد اختصاصی، آن را همین‌جا وارد کن. فعال‌سازی نهایی آفلاین است.",
+                "نام و نام خانوادگی و شماره موبایل را وارد کنید. درخواست به شماره پشتیبانی پیامک می‌شود و کد اختصاصی همان گوشی برایتان ارسال خواهد شد.",
                 color = Color(0xFF9AA8BC), style = MaterialTheme.typography.bodyMedium
             )
+            OutlinedTextField(value = customerName, onValueChange = { customerName = it },
+                label = { Text("نام و نام خانوادگی") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth(), enabled = !working)
+            OutlinedTextField(value = mobileNumber, onValueChange = { mobileNumber = it },
+                label = { Text("شماره موبایل مالک") }, placeholder = { Text("09xxxxxxxxx") },
+                singleLine = true, modifier = Modifier.fillMaxWidth(), enabled = !working)
             Button(
                 onClick = {
                     try {
-                        val request = licenseManager.createDeviceRequest()
+                        val request = licenseManager.createDeviceRequest(customerName, mobileNumber)
                         val encoded = Base64.encodeToString(request.toByteArray(Charsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
                         val body = "GR-REQ:" + encoded
                         val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:09202209190")).putExtra("sms_body", body)
@@ -250,10 +262,11 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
                         message = e.localizedMessage ?: "ساخت پیامک درخواست ناموفق بود."
                     }
                 },
-                enabled = !working, modifier = Modifier.fillMaxWidth(),
+                enabled = !working && customerName.trim().length >= 3 && mobileNumber.filter { it.isDigit() }.length >= 11,
+                modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD6B36A), contentColor = Color(0xFF0B1220))
             ) {
-                Text("۱. ارسال درخواست فعال‌سازی با پیامک", fontWeight = FontWeight.Bold)
+                Text("۱. ثبت مشخصات و ارسال درخواست پیامکی", fontWeight = FontWeight.Bold)
             }
             OutlinedTextField(
                 value = activationCode,
