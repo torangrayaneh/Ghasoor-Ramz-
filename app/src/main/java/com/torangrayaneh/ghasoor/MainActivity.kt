@@ -311,6 +311,11 @@ private class VaultStore(private val activity: FragmentActivity) {
     fun writeAutomaticBackup(entries: List<VaultEntry>, backupPassword: String) {
         require(backupPassword.length >= 6) { "رمز اصلی برای پشتیبان‌گیری کافی نیست." }
         val bytes = createPortableBackup(entries, backupPassword)
+        require(bytes.size > 48 && bytes.copyOfRange(0, 4).contentEquals(byteArrayOf(71, 86, 66, 49))) {
+            "ساخت محتوای پشتیبان ناموفق بود؛ فایل خالی ذخیره نشد."
+        }
+        // Verify the encrypted payload before writing it to storage.
+        restorePortableBackup(bytes, backupPassword)
         val fileName = "GhasoorRamz-AutoBackup.gvb"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = activity.contentResolver
@@ -323,22 +328,26 @@ private class VaultStore(private val activity: FragmentActivity) {
                 arrayOf(fileName, relativePath),
                 null
             )?.use { cursor ->
-                if (cursor.moveToFirst()) Uri.withAppendedPath(collection, cursor.getLong(0).toString()) else null
+                if (cursor.moveToFirst()) android.content.ContentUris.withAppendedId(collection, cursor.getLong(0)) else null
             }
             val uri = existing ?: resolver.insert(collection, ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
                 put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
                 put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
             }) ?: throw IllegalStateException("ساخت فایل پشتیبان در Downloads ممکن نشد.")
             try {
-                resolver.openOutputStream(uri, "wt")?.use { it.write(bytes); it.flush() }
-                    ?: throw IllegalStateException("نوشتن فایل پشتیبان ممکن نشد.")
-                if (existing == null) {
-                    resolver.update(uri, ContentValues().apply {
-                        put(MediaStore.MediaColumns.IS_PENDING, 0)
-                    }, null, null)
+                // rwt forces truncation of any previous contents before writing.
+                resolver.openOutputStream(uri, "rwt")?.use { stream ->
+                    stream.write(bytes)
+                    stream.flush()
+                } ?: throw IllegalStateException("بازکردن فایل برای نوشتن ممکن نشد.")
+                val saved = resolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("بررسی فایل ذخیره‌شده ممکن نشد.")
+                if (!saved.contentEquals(bytes)) {
+                    throw IllegalStateException("فایل پشتیبان ناقص ذخیره شد؛ فضای خالی گوشی را بررسی کنید.")
                 }
+                // Validate the actual on-disk file, not just the in-memory bytes.
+                restorePortableBackup(saved, backupPassword)
             } catch (e: Exception) {
                 if (existing == null) resolver.delete(uri, null, null)
                 throw e
@@ -346,10 +355,15 @@ private class VaultStore(private val activity: FragmentActivity) {
         } else {
             val folder = File(activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: activity.filesDir, "GhasoorRamz")
             if (!folder.exists() && !folder.mkdirs()) throw IllegalStateException("ساخت پوشه پشتیبان ممکن نشد.")
-            File(folder, fileName).writeBytes(bytes)
+            val file = File(folder, fileName)
+            file.outputStream().use { stream -> stream.write(bytes); stream.flush() }
+            val saved = file.readBytes()
+            if (saved.isEmpty() || !saved.contentEquals(bytes)) {
+                throw IllegalStateException("فایل پشتیبان ناقص ذخیره شد؛ فضای خالی گوشی را بررسی کنید.")
+            }
+            restorePortableBackup(saved, backupPassword)
         }
     }
-
 }
 
 private data class ServiceBrand(val displayName: String, val monogram: String, val color: Color)
