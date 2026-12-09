@@ -33,7 +33,7 @@ import java.util.UUID
 private const val KEY_ALIAS = "ghasoor_license_issuer_rsa_v1"
 private const val PRODUCT_ID = "ghasoor-ramz"
 private const val EXPECTED_APP_ID = "com.torangrayaneh.ghasoor"
-private const val EXPECTED_PUBLIC_KEY_B64 = "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAzocMB2vg7MJAfu7Ngs1D1Pl72Mw+XYPKv08wdGjLOCHHck2ceojW8/TgrxYJoZRgGOexkw4TM9TZACtApvYcoDsClcvx1vUR7e6qXMt/2sPooofFbOOpedLRds19Im9amQbp/SXD311LeYvmdFCZ0k+SFoUpcCN/GqXU/fBU6OR8g6RVnuUCGNrTkeds6KtO5UVao1fvf8fmQGZxZ+GaCsdoNf+DySb+br5x8mFxQ+KAkBdmGwZQuWDlYbkHGJvomAiPZDQ0+ZQT97td8P0M2FNJbDHumV2G8K6vIqD0wP9B7DijhqpFE9Wt8krkvXoYf9I4R8uRL2yTiAn2sGCklrEqYpTf+1bCg2lc3HoAXLAHeNo/2c8OrQiu3PLhJmAD5Dk1u94c96Oz6M2dmAm+iEgSptFAenBQSxHqesJYsZA8V328ALTEOZe2nkbQ8fMQUTg+cESQ+CfKZ1nhS2n0GyXeLiW8m44iOdxpsUNda4/XkZTiC7/fWN8y3XZRIW+vAgMBAAE="
+
 private val Ink = Color(0xFF0B1220)
 private val Panel = Color(0xFF172235)
 private val Gold = Color(0xFFD6B36A)
@@ -162,7 +162,9 @@ private fun IssuerScreen() {
 
     LaunchedEffect(Unit) {
         ready = try {
-            requireSellerSigningKey()
+            ensureSellerKey()
+            publicKeyText = sellerPublicKeyBase64()
+            status = "کلید فروشنده روی این گوشی ایجاد و ذخیره شد. کلید عمومی را برای ساخت نسخه هماهنگ گاوصندوق کپی کنید."
             true
         } catch (e: Exception) {
             status = e.localizedMessage ?: "کلید فروشنده آماده نیست."
