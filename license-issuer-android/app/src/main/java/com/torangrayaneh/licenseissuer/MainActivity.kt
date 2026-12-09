@@ -110,6 +110,10 @@ private fun issueLicense(requestBytes: ByteArray, customerName: String): ByteArr
     val deviceId = request.optString("deviceId")
     require(deviceId.length >= 20) { "شناسه دستگاه ناقص است؛ فایل درخواست را دوباره از برنامه بسازید." }
     require(request.optString("requestId").isNotBlank()) { "شناسه درخواست وجود ندارد." }
+    val registeredName = request.optString("customerName").trim()
+    val registeredPhone = request.optString("mobileNumber").trim()
+    require(registeredName.length >= 3) { "نام و نام خانوادگی در درخواست ثبت نشده است." }
+    require(Regex("^09[0-9]{9}$").matches(registeredPhone)) { "شماره موبایل درخواست معتبر نیست." }
 
     val payload = JSONObject()
         .put("productId", PRODUCT_ID)
@@ -118,7 +122,8 @@ private fun issueLicense(requestBytes: ByteArray, customerName: String): ByteArr
         .put("deviceId", deviceId)
         .put("licenseId", UUID.randomUUID().toString())
         .put("issuedAt", System.currentTimeMillis())
-        .put("customer", customerName.trim())
+        .put("customer", registeredName)
+        .put("customerPhone", registeredPhone)
         .toString()
         .toByteArray(Charsets.UTF_8)
 
@@ -264,8 +269,8 @@ private fun IssuerScreen() {
             }
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("۲. صدور مجوز مشتری", color = Gold, fontWeight = FontWeight.Bold)
-                    OutlinedTextField(value = customer, onValueChange = { customer = it }, label = { Text("نام مشتری (اختیاری)") }, modifier = Modifier.fillMaxWidth())
+                    Text("۲. صدور کد اختصاصی مشتری", color = Gold, fontWeight = FontWeight.Bold)
+                    Text("نام، شماره موبایل و شناسه گوشی از متن پیامک درخواست خوانده و در مجوز امضاشده ثبت می‌شود.", color = Color.LightGray)
                     OutlinedTextField(
                         value = smsRequest,
                         onValueChange = { smsRequest = it },
