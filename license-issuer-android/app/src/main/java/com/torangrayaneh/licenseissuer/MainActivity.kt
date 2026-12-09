@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import org.json.JSONObject
 import java.security.KeyStore
+import java.security.KeyPairGenerator
 import java.security.Signature
 import java.util.UUID
 
