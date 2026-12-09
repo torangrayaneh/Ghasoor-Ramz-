@@ -8,6 +8,8 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -269,9 +271,9 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color(0xFF0B1220)).padding(24.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().background(Color(0xFF0B1220)).padding(16.dp), contentAlignment = Alignment.TopCenter) {
         Column(
-            modifier = Modifier.fillMaxWidth().background(Color(0xFF151F30), RoundedCornerShape(24.dp)).padding(22.dp),
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).background(Color(0xFF151F30), RoundedCornerShape(24.dp)).padding(18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -312,8 +314,14 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
                 label = { Text("کد فعال‌سازی دریافتی") },
                 placeholder = { Text("GR2:...") },
                 modifier = Modifier.fillMaxWidth(),
-                minLines = 3,
+                minLines = 2,
+                maxLines = 4,
                 enabled = !working
+            )
+            Text(
+                "کد دریافتی باید با GR2: شروع شود. کلید عمومی فروشنده را در این قسمت وارد نکنید.",
+                color = Color(0xFF9AA8BC), style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.fillMaxWidth()
             )
             Button(
                 onClick = {
