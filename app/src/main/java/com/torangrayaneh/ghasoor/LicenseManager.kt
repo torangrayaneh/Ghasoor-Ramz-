@@ -134,11 +134,7 @@ class LicenseManager(context: Context) {
     }
 
     private fun importLicenseParts(payload: String, signature: String): String {
-        val license = try {
-            verifyAndRead(payload, signature)
-        } catch (_: Exception) {
-            null
-        } ?: throw SecurityException("امضای مجوز تأیید نشد. ممکن است کلید عمومی فروشنده با کلید داخل برنامه یکسان نباشد یا مجوز برای دستگاه دیگری صادر شده باشد.")
+        val license = verifyAndRead(payload, signature)
         val saved = prefs.edit().putString("license_payload", payload)
             .putString("license_signature", signature).commit()
         if (!saved) throw IllegalStateException("ذخیره مجوز در حافظه برنامه ناموفق بود؛ فضای خالی گوشی را بررسی کنید.")
@@ -154,16 +150,30 @@ class LicenseManager(context: Context) {
         val verifier = Signature.getInstance("SHA256withRSA")
         verifier.initVerify(publicKey)
         verifier.update(payloadBytes)
-        if (!verifier.verify(signatureBytes)) return null
+        if (!verifier.verify(signatureBytes)) {
+            throw SecurityException("امضای دیجیتال معتبر نیست؛ کد ناقص است یا با کلید خصوصی متناظر با کلید عمومی داخل این نسخه صادر نشده است.")
+        }
 
         val data = JSONObject(String(payloadBytes, Charsets.UTF_8))
-        if (data.optString("productId") != productId) return null
-        if (data.optString("licenseType") != "lifetime") return null
-        if (data.optInt("maxDevices", 0) != 1) return null
-        if (data.optString("deviceId") != deviceId()) return null
-        if (data.optString("licenseId").isBlank()) return null
+        if (data.optString("productId") != productId) {
+            throw SecurityException("این مجوز برای محصول دیگری صادر شده است.")
+        }
+        if (data.optString("licenseType") != "lifetime") {
+            throw SecurityException("نوع مجوز پشتیبانی نمی‌شود.")
+        }
+        if (data.optInt("maxDevices", 0) != 1) {
+            throw SecurityException("تعداد دستگاه مجاز در مجوز معتبر نیست.")
+        }
+        if (data.optString("deviceId") != deviceId()) {
+            throw SecurityException("این مجوز برای شناسه دستگاه دیگری صادر شده است. پس از نصب نسخه نهایی ثابت، درخواست فعال‌سازی جدید بسازید و کد تازه دریافت کنید.")
+        }
+        if (data.optString("licenseId").isBlank()) {
+            throw SecurityException("شناسه مجوز در اطلاعات امضاشده وجود ندارد.")
+        }
         val issuedAt = data.optLong("issuedAt", 0L)
-        if (issuedAt <= 0L || issuedAt > System.currentTimeMillis() + 86_400_000L) return null
+        if (issuedAt <= 0L || issuedAt > System.currentTimeMillis() + 86_400_000L) {
+            throw SecurityException("زمان صدور مجوز معتبر نیست.")
+        }
         return data
     }
 
