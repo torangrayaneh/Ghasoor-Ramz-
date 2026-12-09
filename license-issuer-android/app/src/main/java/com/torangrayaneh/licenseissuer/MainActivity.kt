@@ -1,10 +1,13 @@
 package com.torangrayaneh.licenseissuer
 
 import android.os.Bundle
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -17,6 +20,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -45,22 +49,34 @@ class MainActivity : ComponentActivity() {
 
 private fun keyStore(): KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
-/** Load only the provisioned seller key and verify it matches the vault's pinned public key. */
+/** Create the seller key only when missing; preserve the Android Keystore key across app updates. */
 private fun ensureSellerKey(): java.security.PrivateKey {
     val ks = keyStore()
-    require(ks.containsAlias(KEY_ALIAS)) {
-        "کلید خصوصی فروشنده روی این گوشی پیدا نشد. بدون کلید متناظر، صدور کد معتبر ممکن نیست."
+    if (!ks.containsAlias(KEY_ALIAS)) {
+        val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, "AndroidKeyStore")
+        generator.initialize(
+            KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
+                .setKeySize(3072)
+                .setDigests(KeyProperties.DIGEST_SHA256)
+                .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1)
+                .setUserAuthenticationRequired(false)
+                .build()
+        )
+        generator.generateKeyPair()
     }
-    val certificate = ks.getCertificate(KEY_ALIAS)
-        ?: error("گواهی کلید فروشنده پیدا نشد.")
+    val certificate = ks.getCertificate(KEY_ALIAS) ?: error("گواهی کلید فروشنده پیدا نشد.")
     val actualPublicKey = Base64.encodeToString(certificate.publicKey.encoded, Base64.NO_WRAP)
     require(actualPublicKey == EXPECTED_PUBLIC_KEY_B64) {
-        "کلید خصوصی این لایسنس‌ساز با نسخه فعلی گاوصندوق هماهنگ نیست؛ هیچ کد نامعتبری صادر نشد."
+        "کلید فروشنده با نسخه اصلی هماهنگ نیست. عنوان بالای برنامه را چند ثانیه نگه دارید، کلید عمومی را کپی و برای هماهنگ‌سازی ارسال کنید."
     }
     return ks.getKey(KEY_ALIAS, null) as? java.security.PrivateKey
         ?: error("کلید خصوصی فروشنده در Android Keystore در دسترس نیست.")
 }
 
+private fun sellerPublicKeyBase64(): String {
+    val certificate = keyStore().getCertificate(KEY_ALIAS) ?: error("گواهی کلید فروشنده پیدا نشد.")
+    return Base64.encodeToString(certificate.publicKey.encoded, Base64.NO_WRAP)
+}
 private fun decodeSmsRequest(message: String): ByteArray {
     val normalized = message.trim().replace("\\s".toRegex(), "")
     require(normalized.startsWith("GR-REQ:")) { "متن پیامک باید با GR-REQ: شروع شود." }
@@ -178,7 +194,17 @@ private fun IssuerScreen() {
         ) {
             Icon(Icons.Filled.Security, null, tint = Gold, modifier = Modifier.size(52.dp))
             Text("لایسنس‌ساز گاوصندوق", color = Gold,
-                style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                modifier = Modifier.pointerInput(Unit) {
+                    detectTapGestures(onLongPress = {
+                        try {
+                            clipboard.setText(AnnotatedString(sellerPublicKeyBase64()))
+                            status = "کلید عمومی کپی شد؛ برای هماهنگ‌سازی نسخه اصلی ارسال کنید."
+                        } catch (e: Exception) {
+                            status = e.localizedMessage ?: "کپی کلید عمومی ناموفق بود."
+                        }
+                    })
+                })
             Text("صدور کد فعال‌سازی اختصاصی؛ ساده و مستقیم", color = Color(0xFFD7DFEA))
 
             Card(colors = CardDefaults.cardColors(containerColor = Panel),
