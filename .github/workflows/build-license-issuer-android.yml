@@ -1,9 +1,12 @@
-name: Build Android License Issuer APK
+name: Build Compatible Ghasoor and License Issuer APKs
 
 on:
   workflow_dispatch:
   push:
+    branches:
+      - fix/shared-rsa-license-2026-12-10
     paths:
+      - 'app/**'
       - 'license-issuer-android/**'
       - '.github/workflows/build-license-issuer-android.yml'
 
@@ -13,9 +16,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: license-issuer-android
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -25,11 +25,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build debug APK
+      - name: Build main vault APK
+        run: gradle --no-daemon assembleDebug
+      - name: Build license issuer APK
+        working-directory: license-issuer-android
         run: gradle --no-daemon assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: Ghasoor-License-Issuer-Android-APK
-          path: license-issuer-android/app/build/outputs/apk/debug/*.apk
+          name: Ghasoor-Compatible-APKs
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            license-issuer-android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 30
