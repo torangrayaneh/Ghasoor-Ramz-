@@ -1,17 +1,19 @@
 package com.torangrayaneh.licenseissuer
 
+import android.content.Context
 import android.os.Bundle
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Security
@@ -20,23 +22,30 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import org.json.JSONObject
+import java.security.KeyFactory
 import java.security.KeyStore
-import java.security.KeyPairGenerator
 import java.security.Signature
+import java.security.spec.PKCS8EncodedKeySpec
 import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
 
-private const val KEY_ALIAS = "ghasoor_license_issuer_rsa_v1"
 private const val PRODUCT_ID = "ghasoor-ramz"
 private const val EXPECTED_APP_ID = "com.torangrayaneh.ghasoor"
-private const val EXPECTED_PUBLIC_KEY_B64 = "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA8Xa6HaVuLvIdaXbRotWx1EhiyaT2bDSkfYDcdJ5sdihYlfoxaOc6yqvaBwRH7mUUARugBdnwr6Gv2cf0Q8NNid/uxRZdkx9sHrm7gXgCb9Il0KLT4XjEc12Y0DdvC99DuxpA8iqqM/cvgRdGp0k0/ldnWoTxhkAFWDgHwgjgG8FKmoKR9K8PjW5LtqRo+ww3YMfR5/6HNjnmprGutBH6yxJ6p3FfRfJVVIekEy2DU31BmuiGTXMKj8kFLNys6jzULwIOjRvrAF7TNCMJUEsxDLr0/1NTsHlSfG28NJ4Fub5ohGxCfDIG12s9ul4Mp/TeolhFoayS1JHuy0OMTCcs6wJeZKUtrLvaKvcyBZb8RLdAJ77Pa6rslqCZmBmtVgxr3JGCgzm0uN9KsqpeVniLD83fCeHwuED5wW3DU3vu7NdVhA8wDJOz7FrD58rHxUhKVzOIMF6xqOlm7ONyxYhgbuvDkG8ataS4Rpt0PDPSthUn7VMzwrvbO2X5pyEmjuyZAgMBAAE="
-
+private const val EXPECTED_PUBLIC_KEY_B64 = "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAv6aFuZXVqr/pNEzU8iBms0e3DomGjE3HR/S1vRZoHmmmdANqbwi4AzmQ2JNtpSj/3XKimxFTIeMMBcj+5tfP51pWqdseStfjyhz55QKtnvcGSKtLHKmgswLQV8DwOtL5xEDF1/3y9a3fS6iEnbosK8GZMryyhyAx4asyq5Gn5xRIf5ovekl0U8lAkbSwpra8AELmyv6QGBNa1TDEtBSNoq4CVPTqdE2dqe6BCPjhmQvtwdrL/l7xuZdOgWquNTs390irPfnSQOgDGKaD2EeMrAlChB2d5/HoBHNmXN+gAXBg9+b+qJG2z+pVXRA0KrbiehK7IAEKIMu9Bb625WIdcMOcH8VQJrNTZMVFPB84YGj/YEOpQLUrTTJkbSkZJTg0E/ZWs7mWlAf4nn48p9YoPxj6MZu/HOUbSoT11ZRsDMnWw2mu5CjleyJJt2PXksJuwbR/7y0cqyDav5/ag2QJLpMyHi8SspXGJMU/RbxiW1IdATRaLxHjevgung1hk8mbAgMBAAE="
+private const val PREFS = "ghasoor_issuer"
+private const val AES_ALIAS = "ghasoor_issuer_backup_encryption_v1"
 private val Ink = Color(0xFF0B1220)
 private val Panel = Color(0xFF172235)
 private val Gold = Color(0xFFD6B36A)
@@ -44,86 +53,130 @@ private val Gold = Color(0xFFD6B36A)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { IssuerScreen() }
+        setContent { IssuerScreen(applicationContext) }
     }
 }
 
-private fun keyStore(): KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-/** Create the seller key only when missing; preserve the Android Keystore key across app updates. */
-private fun ensureSellerKey(): java.security.PrivateKey {
-    val ks = keyStore()
-    if (!ks.containsAlias(KEY_ALIAS)) {
-        val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, "AndroidKeyStore")
-        generator.initialize(
-            KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
-                .setKeySize(3072)
-                .setDigests(KeyProperties.DIGEST_SHA256)
-                .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1)
-                .setUserAuthenticationRequired(false)
-                .build()
-        )
-        generator.generateKeyPair()
+private fun getStorageKey(): SecretKey {
+    val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    val existing = ks.getKey(AES_ALIAS, null) as? SecretKey
+    if (existing != null) return existing
+    val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+    generator.init(
+        KeyGenParameterSpec.Builder(AES_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .setRandomizedEncryptionRequired(true)
+            .build()
+    )
+    return generator.generateKey()
+}
+
+private fun storePrivateKey(context: Context, pkcs8: ByteArray) {
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(Cipher.ENCRYPT_MODE, getStorageKey())
+    val encrypted = cipher.doFinal(pkcs8)
+    val ok = prefs(context).edit()
+        .putString("private_key_iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+        .putString("private_key_ciphertext", Base64.encodeToString(encrypted, Base64.NO_WRAP))
+        .commit()
+    check(ok) { "ذخیره امن کلید خصوصی ناموفق بود." }
+}
+
+private fun loadPrivateKey(context: Context): java.security.PrivateKey {
+    val p = prefs(context)
+    val ivText = p.getString("private_key_iv", null) ?: error("ابتدا فایل پشتیبان کلید را وارد کنید.")
+    val encryptedText = p.getString("private_key_ciphertext", null) ?: error("کلید خصوصی ذخیره‌شده پیدا نشد.")
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(Cipher.DECRYPT_MODE, getStorageKey(), GCMParameterSpec(128, Base64.decode(ivText, Base64.DEFAULT)))
+    val pkcs8 = cipher.doFinal(Base64.decode(encryptedText, Base64.DEFAULT))
+    return KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(pkcs8))
+}
+
+private fun importBackup(context: Context, fileBytes: ByteArray, password: String) {
+    require(fileBytes.size in 100..100_000) { "فایل پشتیبان معتبر نیست." }
+    val backup = JSONObject(String(fileBytes, Charsets.UTF_8))
+    require(backup.optString("format") == "GhasoorLicensePrivateKeyBackupV1") { "قالب فایل پشتیبان شناخته نشد." }
+    require(backup.optString("kdf") == "PBKDF2-HMAC-SHA256" && backup.optString("cipher") == "AES-256-GCM") {
+        "روش رمزگذاری فایل پشتیبان پشتیبانی نمی‌شود."
     }
-    ks.getCertificate(KEY_ALIAS) ?: error("گواهی کلید فروشنده پیدا نشد.")
-    return ks.getKey(KEY_ALIAS, null) as? java.security.PrivateKey
-        ?: error("کلید خصوصی فروشنده در Android Keystore در دسترس نیست.")
+    val iterations = backup.optInt("iterations", 0)
+    require(iterations in 100_000..2_000_000) { "پارامترهای رمزگذاری فایل معتبر نیست." }
+    val salt = Base64.decode(backup.getString("salt"), Base64.DEFAULT)
+    val nonce = Base64.decode(backup.getString("nonce"), Base64.DEFAULT)
+    val aad = backup.optString("aad", "Ghasoor-License-Key-v1").toByteArray(Charsets.UTF_8)
+    val spec = PBEKeySpec(password.toCharArray(), salt, iterations, 256)
+    val derived = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+    spec.clearPassword()
+    val pkcs8 = try {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(derived, "AES"), GCMParameterSpec(128, nonce))
+        cipher.updateAAD(aad)
+        cipher.doFinal(Base64.decode(backup.getString("ciphertext"), Base64.DEFAULT))
+    } catch (_: Exception) {
+        throw IllegalArgumentException("رمز فایل پشتیبان نادرست است یا فایل آسیب دیده است.")
+    } finally {
+        derived.fill(0)
+    }
+    val privateKey = KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(pkcs8))
+    val signer = Signature.getInstance("SHA256withRSA")
+    signer.initSign(privateKey)
+    signer.update("GHASOOR-KEY-CHECK".toByteArray(Charsets.UTF_8))
+    val testSignature = signer.sign()
+    val publicBytes = Base64.decode(backup.getString("publicKey"), Base64.DEFAULT)
+    val publicKey = KeyFactory.getInstance("RSA").generatePublic(java.security.spec.X509EncodedKeySpec(publicBytes))
+    require(Base64.encodeToString(publicBytes, Base64.NO_WRAP) == EXPECTED_PUBLIC_KEY_B64) {
+        "کلید عمومی فایل پشتیبان با نسخه گاوصندوق هماهنگ نیست؛ صدور متوقف شد."
+    }
+    val verifier = Signature.getInstance("SHA256withRSA")
+    verifier.initVerify(publicKey)
+    verifier.update("GHASOOR-KEY-CHECK".toByteArray(Charsets.UTF_8))
+    require(verifier.verify(testSignature)) { "جفت کلید خصوصی و عمومی فایل پشتیبان با هم مطابقت ندارند." }
+    storePrivateKey(context, pkcs8)
+    pkcs8.fill(0)
 }
 
-private fun sellerPublicKeyBase64(): String {
-    val certificate = keyStore().getCertificate(KEY_ALIAS) ?: error("گواهی کلید فروشنده پیدا نشد.")
-    return Base64.encodeToString(certificate.publicKey.encoded, Base64.NO_WRAP)
-}
 private fun decodeSmsRequest(message: String): ByteArray {
     val normalized = message.trim().replace("\\s".toRegex(), "")
-    require(normalized.startsWith("GR-REQ:")) { "متن پیامک باید با GR-REQ: شروع شود." }
+    require(normalized.startsWith("GR-REQ:")) { "کد درخواست باید با GR-REQ: شروع شود." }
     val encoded = normalized.removePrefix("GR-REQ:")
-    require(encoded.length in 20..4000) { "طول درخواست پیامکی معتبر نیست." }
-    return try {
-        Base64.decode(encoded, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-    } catch (_: Exception) {
-        throw IllegalArgumentException("متن درخواست پیامکی قابل رمزگشایی نیست؛ متن کامل پیامک را کپی کنید.")
-    }
+    require(encoded.length in 20..4000) { "طول کد درخواست معتبر نیست." }
+    return try { Base64.decode(encoded, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING) }
+    catch (_: Exception) { throw IllegalArgumentException("کد درخواست قابل خواندن نیست؛ متن کامل را کپی کنید.") }
 }
 
-private fun parseRequestDocument(requestBytes: ByteArray): JSONObject {
-    require(requestBytes.isNotEmpty() && requestBytes.size <= 64 * 1024) { "فایل درخواست خالی یا بیش از حد بزرگ است." }
-    val raw = String(requestBytes, Charsets.UTF_8)
+private fun parseRequest(bytes: ByteArray): JSONObject {
+    require(bytes.isNotEmpty() && bytes.size <= 64 * 1024) { "درخواست خالی یا بیش از حد بزرگ است." }
+    val raw = String(bytes, Charsets.UTF_8)
     val start = raw.indexOf('{')
     val end = raw.lastIndexOf('}')
-    require(start >= 0 && end > start) { "قالب فایل درخواست قابل شناسایی نیست." }
+    require(start >= 0 && end > start) { "قالب درخواست قابل شناسایی نیست." }
     return JSONObject(raw.substring(start, end + 1))
 }
 
-
-/** Compact SMS token: GR2:<deflated-payload-base64url>.<signature-base64url>.
- * RSA/SHA-256 signature remains unchanged; only the transport envelope is compressed.
- */
-private fun compactActivationCode(certificateBytes: ByteArray): String {
-    val certificate = JSONObject(String(certificateBytes, Charsets.UTF_8))
-    val payload = Base64.decode(certificate.getString("payload"), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-    val signature = certificate.getString("signature")
-    val compressed = java.io.ByteArrayOutputStream().use { buffer ->
-        java.util.zip.DeflaterOutputStream(buffer).use { it.write(payload) }
-        buffer.toByteArray()
+private fun compactCode(payload: ByteArray, signature: ByteArray): String {
+    val compressed = java.io.ByteArrayOutputStream().use { out ->
+        java.util.zip.DeflaterOutputStream(out).use { it.write(payload) }
+        out.toByteArray()
     }
-    val payloadPart = Base64.encodeToString(compressed, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-    return "GR2:$payloadPart.$signature"
+    val p = Base64.encodeToString(compressed, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+    val s = Base64.encodeToString(signature, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+    return "GR2:$p.$s"
 }
 
-private fun issueLicense(requestBytes: ByteArray): ByteArray {
-    val signingKey = ensureSellerKey()
-    val request = parseRequestDocument(requestBytes)
-    require(request.optInt("schemaVersion") == 1) { "نسخه قالب درخواست پشتیبانی نمی‌شود." }
+private fun issueLicense(context: Context, requestBytes: ByteArray): String {
+    val request = parseRequest(requestBytes)
+    require(request.optInt("schemaVersion") == 1) { "نسخه درخواست پشتیبانی نمی‌شود." }
     require(request.optString("productId") == PRODUCT_ID) { "این درخواست مربوط به گاوصندوق رمز من نیست." }
     require(request.optString("applicationId") == EXPECTED_APP_ID) { "شناسه برنامه درخواست معتبر نیست." }
     val deviceId = request.optString("deviceId")
-    require(deviceId.length >= 20) { "شناسه دستگاه ناقص است؛ درخواست را دوباره از برنامه بسازید." }
-    require(request.optString("requestId").isNotBlank()) { "شناسه درخواست وجود ندارد." }
-    val registeredName = request.optString("customerName").trim()
-    val registeredPhone = request.optString("mobileNumber").trim()
-    require(registeredName.length >= 3) { "نام و نام خانوادگی در درخواست ثبت نشده است." }
-    require(Regex("^09[0-9]{9}$").matches(registeredPhone)) { "شماره موبایل درخواست معتبر نیست." }
+    require(deviceId.length >= 20 && request.optString("requestId").isNotBlank()) { "شناسه دستگاه یا درخواست ناقص است." }
+    val name = request.optString("customerName").trim()
+    val phone = request.optString("mobileNumber").trim()
+    require(name.length >= 3 && Regex("^09[0-9]{9}$").matches(phone)) { "اطلاعات مشتری در درخواست معتبر نیست." }
 
     val payload = JSONObject()
         .put("productId", PRODUCT_ID)
@@ -132,141 +185,105 @@ private fun issueLicense(requestBytes: ByteArray): ByteArray {
         .put("deviceId", deviceId)
         .put("licenseId", UUID.randomUUID().toString())
         .put("issuedAt", System.currentTimeMillis())
-        .put("customer", registeredName)
-        .put("customerPhone", registeredPhone)
-        .toString()
-        .toByteArray(Charsets.UTF_8)
+        .put("customer", name)
+        .put("customerPhone", phone)
+        .toString().toByteArray(Charsets.UTF_8)
 
     val signer = Signature.getInstance("SHA256withRSA")
-    signer.initSign(signingKey)
+    signer.initSign(loadPrivateKey(context))
     signer.update(payload)
-    val signatureBytes = signer.sign()
+    val signature = signer.sign()
+    val publicKey = KeyFactory.getInstance("RSA").generatePublic(
+        java.security.spec.X509EncodedKeySpec(Base64.decode(EXPECTED_PUBLIC_KEY_B64, Base64.DEFAULT))
+    )
     val verifier = Signature.getInstance("SHA256withRSA")
-    verifier.initVerify(keyStore().getCertificate(KEY_ALIAS).publicKey)
+    verifier.initVerify(publicKey)
     verifier.update(payload)
-    require(verifier.verify(signatureBytes)) { "بررسی داخلی امضای RSA ناموفق بود؛ کد صادر نشد." }
-    val certificate = JSONObject()
-        .put("payload", Base64.encodeToString(payload, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING))
-        .put("signature", Base64.encodeToString(signatureBytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING))
-    return certificate.toString().toByteArray(Charsets.UTF_8)
+    check(verifier.verify(signature)) { "آزمایش داخلی امضای کلید ناموفق بود؛ کد صادر نشد." }
+    return compactCode(payload, signature)
 }
-@Composable
-private fun IssuerScreen() {
-    val clipboard = LocalClipboardManager.current
-    var customerRequestCode by remember { mutableStateOf("") }
-    var activationCode by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("کد درخواست مشتری را وارد کنید.") }
-    var ready by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        ready = try {
-            ensureSellerKey()
-            val actual = sellerPublicKeyBase64()
-            if (actual == EXPECTED_PUBLIC_KEY_B64) {
-                status = "کلید فروشنده با نسخه اصلی هماهنگ است؛ صدور فعال‌سازی مجاز است."
-                true
-            } else {
-                status = "کلید این گوشی با نسخه اصلی هماهنگ نیست. فعلاً کد صادر نکنید؛ کلید عمومی را با دکمه زیر کپی و برای پشتیبانی ارسال کنید."
-                false
+@Composable
+private fun IssuerScreen(context: Context) {
+    val clipboard = LocalClipboardManager.current
+    var requestCode by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var activationCode by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("ابتدا فایل پشتیبان کلید را یک‌بار وارد کنید.") }
+    var hasKey by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: error("خواندن فایل انتخاب‌شده ناموفق بود.")
+                importBackup(context, bytes, password)
+                hasKey = true
+                password = ""
+                status = "کلید با موفقیت وارد و به‌صورت امن روی این گوشی ذخیره شد."
+            } catch (e: Exception) {
+                status = e.localizedMessage ?: "ورود کلید ناموفق بود."
             }
-        } catch (e: Exception) {
-            status = e.localizedMessage ?: "کلید فروشنده آماده نیست."
-            false
         }
     }
-
-    fun generateActivationCode() {
-        try {
-            val requestBytes = decodeSmsRequest(customerRequestCode)
-            val license = issueLicense(requestBytes)
-            val generated = compactActivationCode(license)
-            require(generated.startsWith("GR2:")) { "ساخت کد کوتاه فعال‌سازی ناموفق بود." }
-            activationCode = generated
-            status = "کد فعال‌سازی اختصاصی مشتری آماده شد."
-        } catch (e: Exception) {
-            activationCode = ""
-            status = e.localizedMessage ?: "صدور کد فعال‌سازی ناموفق بود."
-        }
+    LaunchedEffect(Unit) {
+        hasKey = try { loadPrivateKey(context); true } catch (_: Exception) { false }
+        if (hasKey) status = "کلید امن فروشنده آماده است؛ کد درخواست مشتری را وارد کنید."
     }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Gold, background = Ink, surface = Panel)) {
         Column(
             Modifier.fillMaxSize().background(Ink).verticalScroll(rememberScrollState()).padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Icon(Icons.Filled.Security, null, tint = Gold, modifier = Modifier.size(52.dp))
-            Text("لایسنس‌ساز گاوصندوق", color = Gold,
-                style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+            Icon(Icons.Filled.Security, null, tint = Gold, modifier = Modifier.size(50.dp))
+            Text("لایسنس‌ساز گاوصندوق", color = Gold, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("۱. آماده‌سازی کلید فروشنده", color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth())
+            if (!hasKey) {
+                OutlinedTextField(
+                    value = password, onValueChange = { password = it },
+                    label = { Text("رمز فایل پشتیبان") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
-            Text("صدور کد فعال‌سازی اختصاصی؛ ساده و مستقیم", color = Color(0xFFD7DFEA))
-            OutlinedButton(
+                Button(onClick = { picker.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                    enabled = password.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Key, null); Spacer(Modifier.width(8.dp)); Text("انتخاب فایل پشتیبان کلید")
+                }
+            } else {
+                Text("کلید خصوصی رمزگذاری‌شده و آماده صدور است.", color = Gold, modifier = Modifier.fillMaxWidth())
+            }
+            HorizontalDivider(color = Color(0xFF344158))
+            Text("۲. صدور کد مشتری", color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                value = requestCode, onValueChange = { requestCode = it; activationCode = "" },
+                label = { Text("کد درخواست مشتری (GR-REQ)") },
+                modifier = Modifier.fillMaxWidth(), minLines = 4, maxLines = 7
+            )
+            Button(
                 onClick = {
                     try {
-                        clipboard.setText(AnnotatedString(sellerPublicKeyBase64()))
-                        status = "کلید عمومی کپی شد؛ آن را برای پشتیبانی ارسال کنید."
+                        activationCode = issueLicense(context, decodeSmsRequest(requestCode))
+                        status = "کد فعال‌سازی تولید شد؛ آن را برای مشتری ارسال کنید."
                     } catch (e: Exception) {
-                        status = e.localizedMessage ?: "کپی کلید عمومی ناموفق بود."
+                        activationCode = ""
+                        status = e.localizedMessage ?: "صدور کد ناموفق بود."
                     }
                 },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Filled.Key, null)
-                Spacer(Modifier.width(8.dp))
-                Text("کپی کلید عمومی برای هماهنگ‌سازی")
-            }
-
-            Card(colors = CardDefaults.cardColors(containerColor = Panel),
-                shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("۱. ورود کد مشتری", color = Gold, fontWeight = FontWeight.Bold)
-                    OutlinedTextField(
-                        value = customerRequestCode,
-                        onValueChange = { customerRequestCode = it; activationCode = "" },
-                        label = { Text("کد درخواست مشتری (GR-REQ)") },
-                        placeholder = { Text("کد ارسالی مشتری را اینجا جای‌گذاری کنید") },
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 4,
-                        maxLines = 7
-                    )
-                    Button(
-                        onClick = { generateActivationCode() },
-                        enabled = ready && customerRequestCode.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Filled.Key, null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("۲. تولید کلید فعال‌سازی")
-                    }
-                    if (activationCode.isNotBlank()) {
-                        HorizontalDivider(color = Color(0xFF344158))
-                        Text("کد آماده ارسال به همین مشتری", color = Gold, fontWeight = FontWeight.Bold)
-                        OutlinedTextField(
-                            value = activationCode,
-                            onValueChange = {},
-                            readOnly = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            minLines = 4,
-                            maxLines = 8
-                        )
-                        OutlinedButton(
-                            onClick = {
-                                clipboard.setText(AnnotatedString(activationCode))
-                                status = "کد فعال‌سازی کپی شد؛ برای مشتری ارسال کنید."
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Filled.Save, null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("کپی کد فعال‌سازی")
-                        }
-                    }
+                enabled = hasKey && requestCode.isNotBlank(), modifier = Modifier.fillMaxWidth()
+            ) { Text("تولید کد فعال‌سازی") }
+            if (activationCode.isNotBlank()) {
+                OutlinedTextField(value = activationCode, onValueChange = {}, readOnly = true,
+                    modifier = Modifier.fillMaxWidth(), minLines = 4, maxLines = 8,
+                    label = { Text("کد آماده ارسال") })
+                OutlinedButton(onClick = {
+                    clipboard.setText(AnnotatedString(activationCode))
+                    status = "کد فعال‌سازی کپی شد."
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Save, null); Spacer(Modifier.width(8.dp)); Text("کپی کد فعال‌سازی")
                 }
             }
-            Text(status, color = if (ready) Gold else Color(0xFFFFCC80),
-                modifier = Modifier.fillMaxWidth())
-            Text("کلید خصوصی فقط روی گوشی فروشنده و در Android Keystore نگهداری می‌شود. برنامه را حذف نکنید و داده‌های آن را پاک نکنید؛ در غیر این صورت کلید خصوصی ممکن است از دست برود.",
+            Text(status, color = if (hasKey) Gold else Color(0xFFFFCC80), modifier = Modifier.fillMaxWidth())
+            Text("کلید خصوصی در مخزن GitHub قرار نمی‌گیرد و داخل حافظه خصوصی گوشی با کلید Android Keystore رمزگذاری می‌شود. پس از نصب مجدد لایسنس‌ساز، فایل پشتیبان را دوباره وارد کنید.",
                 color = Color(0xFF9AA8BC), style = MaterialTheme.typography.bodySmall)
         }
     }
