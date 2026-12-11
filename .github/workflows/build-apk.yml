@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - 'app/src/main/java/com/torangrayaneh/ghasoor/LicenseManager.kt'
+      - 'app/src/main/java/com/torangrayaneh/ghasoor/MainActivity.kt'
       - '.github/workflows/build-apk.yml'
 
 permissions:
