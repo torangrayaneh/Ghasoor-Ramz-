@@ -58,7 +58,7 @@ class LicenseManager(context: Context) {
             .put("requestCreatedAt", System.currentTimeMillis()).toString(2)
     }
 
-    fun importLicenseCode(code: String): String {
+    fun importLicenseCode(code: String, customerName: String = "", mobileNumber: String = ""): String {
         val normalized = code.trim().replace("\\s".toRegex(), "")
         if (normalized.startsWith("GR2:")) {
             val parts = normalized.removePrefix("GR2:").split('.')
@@ -91,7 +91,9 @@ class LicenseManager(context: Context) {
                 throw IllegalArgumentException("کد کوتاه ناقص یا خراب است؛ آن را دوباره کپی کنید.")
             }
             val payload = Base64.encodeToString(payloadBytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-            return importLicenseParts(payload, parts[1])
+            val result = importLicenseParts(payload, parts[1])
+            saveOwnerDetails(customerName, mobileNumber)
+            return result
         }
 
         require(normalized.startsWith("GR1:")) { "کد فعال‌سازی باید با GR2: یا GR1: شروع شود." }
@@ -102,7 +104,9 @@ class LicenseManager(context: Context) {
         } catch (_: Exception) {
             throw IllegalArgumentException("کد فعال‌سازی قابل خواندن نیست؛ متن کامل کد را وارد کنید.")
         }
-        return importLicense(bytes)
+        val result = importLicense(bytes)
+        saveOwnerDetails(customerName, mobileNumber)
+        return result
     }
 
     fun importLicense(fileBytes: ByteArray): String {
@@ -127,6 +131,33 @@ class LicenseManager(context: Context) {
         }
 
         return importLicenseParts(payload, signature)
+    }
+
+    private fun saveOwnerDetails(fullName: String, mobile: String) {
+        val name = fullName.trim().replace(Regex("\\s+"), " ")
+        val phone = mobile.trim().map { ch -> when (ch) {
+            '۰' -> '0'; '۱' -> '1'; '۲' -> '2'; '۳' -> '3'; '۴' -> '4'
+            '۵' -> '5'; '۶' -> '6'; '۷' -> '7'; '۸' -> '8'; '۹' -> '9'; else -> ch
+        } }.joinToString("")
+        if (name.isNotBlank() && phone.isNotBlank()) {
+            prefs.edit().putString("customer_name", name)
+                .putString("customer_mobile", phone).apply()
+        }
+    }
+
+    fun customerInfo(): Pair<String, String> {
+        val name = prefs.getString("customer_name", null)
+        val phone = prefs.getString("customer_mobile", null)
+        if (!name.isNullOrBlank() || !phone.isNullOrBlank()) {
+            return (name ?: "") to (phone ?: "")
+        }
+        // Older certificates may contain a customer label, but not the phone number.
+        val signedName = try {
+            val payload = prefs.getString("license_payload", null)
+            val signature = prefs.getString("license_signature", null)
+            if (payload != null && signature != null) verifyAndRead(payload, signature)?.optString("customer", "").orEmpty() else ""
+        } catch (_: Exception) { "" }
+        return signedName to ""
     }
 
     private fun importLicenseParts(payload: String, signature: String): String {
