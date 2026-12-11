@@ -286,7 +286,7 @@ fun LicenseActivationScreen(licenseManager: LicenseManager, onActivated: () -> U
                 onClick = {
                     working = true
                     try {
-                        message = licenseManager.importLicenseCode(activationCode)
+                        message = licenseManager.importLicenseCode(activationCode, customerName, mobileNumber)
                         activationCode = ""
                         onActivated()
                     } catch (e: Exception) {
