@@ -1228,6 +1228,7 @@ private fun VaultApp(activity: MainActivity) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun VaultMainApp(activity: MainActivity) {
+    val licenseOwner = remember { LicenseManager(activity).customerInfo() }
     val store = remember { VaultStore(activity) }
     var hasMaster by remember { mutableStateOf(store.hasMaster()) }
     var unlocked by remember { mutableStateOf(false) }
@@ -1446,6 +1447,36 @@ private fun VaultMainApp(activity: MainActivity) {
                 when (tab) {
                     VaultTab.HOME -> {
                         Spacer(Modifier.height(10.dp))
+                        if (licenseOwner.first.isNotBlank() || licenseOwner.second.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = Panel,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Gold.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Filled.Badge, contentDescription = null, tint = Gold)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("اطلاعات مالک مجوز", color = Gold, fontWeight = FontWeight.Bold)
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Filled.Person, contentDescription = null, tint = Muted)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("نام: ${licenseOwner.first.ifBlank { "ثبت نشده" }}", color = Cream)
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Filled.Phone, contentDescription = null, tint = Muted)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("تلفن: ${licenseOwner.second.ifBlank { "در فعال‌سازی قبلی ثبت نشده" }}", color = Cream)
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                        }
                         Surface(shape = RoundedCornerShape(24.dp), color = Panel, modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(20.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
