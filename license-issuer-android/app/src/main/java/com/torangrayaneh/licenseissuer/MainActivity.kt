@@ -43,6 +43,8 @@ import javax.crypto.spec.SecretKeySpec
 
 private const val PRODUCT_ID = "ghasoor-ramz"
 private const val EXPECTED_APP_ID = "com.torangrayaneh.ghasoor"
+private const val SALON_PRODUCT_ID = "salon-beauty-manager"
+private const val SALON_APP_ID = "com.torangrayaneh.salonmanager"
 private const val EXPECTED_PUBLIC_KEY_B64 = "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAv6aFuZXVqr/pNEzU8iBms0e3DomGjE3HR/S1vRZoHmmmdANqbwi4AzmQ2JNtpSj/3XKimxFTIeMMBcj+5tfP51pWqdseStfjyhz55QKtnvcGSKtLHKmgswLQV8DwOtL5xEDF1/3y9a3fS6iEnbosK8GZMryyhyAx4asyq5Gn5xRIf5ovekl0U8lAkbSwpra8AELmyv6QGBNa1TDEtBSNoq4CVPTqdE2dqe6BCPjhmQvtwdrL/l7xuZdOgWquNTs390irPfnSQOgDGKaD2EeMrAlChB2d5/HoBHNmXN+gAXBg9+b+qJG2z+pVXRA0KrbiehK7IAEKIMu9Bb625WIdcMOcH8VQJrNTZMVFPB84YGj/YEOpQLUrTTJkbSkZJTg0E/ZWs7mWlAf4nn48p9YoPxj6MZu/HOUbSoT11ZRsDMnWw2mu5CjleyJJt2PXksJuwbR/7y0cqyDav5/ag2QJLpMyHi8SspXGJMU/RbxiW1IdATRaLxHjevgung1hk8mbAgMBAAE="
 private const val PREFS = "ghasoor_issuer"
 private const val AES_ALIAS = "ghasoor_issuer_backup_encryption_v1"
@@ -203,10 +205,51 @@ private fun issueLicense(context: Context, requestBytes: ByteArray): String {
     return compactCode(payload, signature)
 }
 
+private fun issueSalonLicense(context: Context, deviceIdRaw: String, phoneRaw: String, ownerRaw: String): String {
+    val deviceId = deviceIdRaw.trim()
+    val phone = phoneRaw.trim().map { ch -> when (ch) {
+        '۰' -> '0'; '۱' -> '1'; '۲' -> '2'; '۳' -> '3'; '۴' -> '4'
+        '۵' -> '5'; '۶' -> '6'; '۷' -> '7'; '۸' -> '8'; '۹' -> '9'; else -> ch
+    } }.joinToString("")
+    val owner = ownerRaw.trim()
+    require(deviceId.length >= 20) { "شناسه دستگاه سالن معتبر نیست." }
+    require(Regex("^09[0-9]{9}$").matches(phone)) { "شماره موبایل مدیر باید ۱۱ رقم و با 09 شروع شود." }
+    require(owner.length >= 3) { "نام مالک یا مدیر سالن را وارد کنید." }
+    val payload = JSONObject()
+        .put("productId", SALON_PRODUCT_ID)
+        .put("applicationId", SALON_APP_ID)
+        .put("licenseType", "lifetime")
+        .put("maxDevices", 1)
+        .put("deviceId", deviceId)
+        .put("licenseId", UUID.randomUUID().toString())
+        .put("issuedAt", System.currentTimeMillis())
+        .put("owner", owner)
+        .put("phone", phone)
+        .toString().toByteArray(Charsets.UTF_8)
+    val signer = Signature.getInstance("SHA256withRSA")
+    signer.initSign(loadPrivateKey(context))
+    signer.update(payload)
+    val signature = signer.sign()
+    val publicKey = KeyFactory.getInstance("RSA").generatePublic(
+        java.security.spec.X509EncodedKeySpec(Base64.decode(EXPECTED_PUBLIC_KEY_B64, Base64.DEFAULT))
+    )
+    val verifier = Signature.getInstance("SHA256withRSA")
+    verifier.initVerify(publicKey)
+    verifier.update(payload)
+    check(verifier.verify(signature)) { "آزمایش داخلی امضای کلید ناموفق بود؛ کد سالن صادر نشد." }
+    val payloadB64 = Base64.encodeToString(payload, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+    val signatureB64 = Base64.encodeToString(signature, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+    return "SALON2:$payloadB64.$signatureB64"
+}
+
 @Composable
 private fun IssuerScreen(context: Context) {
     val clipboard = LocalClipboardManager.current
     var requestCode by remember { mutableStateOf("") }
+    var selectedProduct by remember { mutableStateOf("ghasoor") }
+    var salonDeviceId by remember { mutableStateOf("") }
+    var salonPhone by remember { mutableStateOf("") }
+    var salonOwner by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var activationCode by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("ابتدا فایل پشتیبان کلید را یک‌بار وارد کنید.") }
@@ -237,7 +280,13 @@ private fun IssuerScreen(context: Context) {
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Icon(Icons.Filled.Security, null, tint = Gold, modifier = Modifier.size(50.dp))
-            Text("لایسنس‌ساز گاوصندوق", color = Gold, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("لایسنس‌ساز محصولات ترنج", color = Gold, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { selectedProduct = "ghasoor"; activationCode = "" }, modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = if (selectedProduct == "ghasoor") Gold else Panel, contentColor = if (selectedProduct == "ghasoor") Ink else Gold)) { Text("گاوصندوق رمز من") }
+                Button(onClick = { selectedProduct = "salon"; activationCode = "" }, modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = if (selectedProduct == "salon") Gold else Panel, contentColor = if (selectedProduct == "salon") Ink else Gold)) { Text("مدیریت سالن") }
+            }
             Text("۱. آماده‌سازی کلید فروشنده", color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth())
             if (!hasKey) {
                 OutlinedTextField(
@@ -253,24 +302,45 @@ private fun IssuerScreen(context: Context) {
                 Text("کلید خصوصی رمزگذاری‌شده و آماده صدور است.", color = Gold, modifier = Modifier.fillMaxWidth())
             }
             HorizontalDivider(color = Color(0xFF344158))
-            Text("۲. صدور کد مشتری", color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(
-                value = requestCode, onValueChange = { requestCode = it; activationCode = "" },
-                label = { Text("کد درخواست مشتری (GR-REQ)") },
-                modifier = Modifier.fillMaxWidth(), minLines = 4, maxLines = 7
-            )
-            Button(
-                onClick = {
+            Text("۲. صدور کد فعال‌سازی", color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth())
+            if (selectedProduct == "ghasoor") {
+                OutlinedTextField(
+                    value = requestCode, onValueChange = { requestCode = it; activationCode = "" },
+                    label = { Text("کد درخواست مشتری (GR-REQ)") },
+                    modifier = Modifier.fillMaxWidth(), minLines = 4, maxLines = 7
+                )
+                Button(
+                    onClick = {
+                        try {
+                            activationCode = issueLicense(context, decodeSmsRequest(requestCode))
+                            status = "کد گاوصندوق تولید شد؛ آن را برای مشتری ارسال کنید."
+                        } catch (e: Exception) {
+                            activationCode = ""
+                            status = e.localizedMessage ?: "صدور کد ناموفق بود."
+                        }
+                    },
+                    enabled = hasKey && requestCode.isNotBlank(), modifier = Modifier.fillMaxWidth()
+                ) { Text("تولید کد گاوصندوق") }
+            } else {
+                OutlinedTextField(value = salonDeviceId, onValueChange = { salonDeviceId = it.trim(); activationCode = "" },
+                    label = { Text("شناسه دستگاه سالن") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(value = salonPhone, onValueChange = { salonPhone = it; activationCode = "" },
+                    label = { Text("شماره موبایل مدیر") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(value = salonOwner, onValueChange = { salonOwner = it; activationCode = "" },
+                    label = { Text("نام مالک یا مدیر سالن") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                Button(onClick = {
                     try {
-                        activationCode = issueLicense(context, decodeSmsRequest(requestCode))
-                        status = "کد فعال‌سازی تولید شد؛ آن را برای مشتری ارسال کنید."
+                        activationCode = issueSalonLicense(context, salonDeviceId, salonPhone, salonOwner)
+                        status = "کد فعال‌سازی سالن تولید و امضای آن با کلید گاوصندوق بررسی شد."
                     } catch (e: Exception) {
                         activationCode = ""
-                        status = e.localizedMessage ?: "صدور کد ناموفق بود."
+                        status = e.localizedMessage ?: "صدور کد سالن ناموفق بود."
                     }
-                },
-                enabled = hasKey && requestCode.isNotBlank(), modifier = Modifier.fillMaxWidth()
-            ) { Text("تولید کد فعال‌سازی") }
+                }, enabled = hasKey && salonDeviceId.isNotBlank() && salonPhone.isNotBlank() && salonOwner.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()) { Text("تولید کد مدیریت سالن") }
+                Text("شناسه دستگاه را از صفحه فعال‌سازی برنامه سالن کپی کنید. این بخش مستقل از صدور گاوصندوق است.",
+                    color = Color(0xFF9AA8BC), style = MaterialTheme.typography.bodySmall)
+            }
             if (activationCode.isNotBlank()) {
                 OutlinedTextField(value = activationCode, onValueChange = {}, readOnly = true,
                     modifier = Modifier.fillMaxWidth(), minLines = 4, maxLines = 8,
