@@ -212,7 +212,7 @@ private fun issueSalonLicense(context: Context, deviceIdRaw: String, phoneRaw: S
         '۵' -> '5'; '۶' -> '6'; '۷' -> '7'; '۸' -> '8'; '۹' -> '9'; else -> ch
     } }.joinToString("")
     val owner = ownerRaw.trim()
-    require(deviceId.length >= 20) { "شناسه دستگاه سالن معتبر نیست." }
+    require(deviceId.length in 8..128) { "شناسه دستگاه سالن معتبر نیست." }
     require(Regex("^09[0-9]{9}$").matches(phone)) { "شماره موبایل مدیر باید ۱۱ رقم و با 09 شروع شود." }
     require(owner.length >= 3) { "نام مالک یا مدیر سالن را وارد کنید." }
     val payload = JSONObject()
