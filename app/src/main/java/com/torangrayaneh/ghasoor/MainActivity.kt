@@ -100,11 +100,11 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import androidx.compose.ui.res.painterResource
 
-private val Navy = Color(0xFF0B1220)
-private val Panel = Color(0xFF151F30)
-private val Gold = Color(0xFFD6B36A)
-private val Muted = Color(0xFF9AA8BC)
-private val Cream = Color(0xFFF4F0E6)
+private val Navy = Color(0xFF090B10)
+private val Panel = Color(0xFF15171D)
+private val Gold = Color(0xFFD8B56D)
+private val Muted = Color(0xFFA4A6AE)
+private val Cream = Color(0xFFF5F1E8)
 
 data class VaultEntry(
     val title: String,
@@ -134,8 +134,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = android.graphics.Color.rgb(11, 18, 32)
-        window.navigationBarColor = android.graphics.Color.rgb(11, 18, 32)
+        window.statusBarColor = android.graphics.Color.rgb(9, 11, 16)
+        window.navigationBarColor = android.graphics.Color.rgb(9, 11, 16)
         // Prevent screenshots, screen recording and sensitive previews in Recents.
         window.setFlags(
             android.view.WindowManager.LayoutParams.FLAG_SECURE,
@@ -159,9 +159,14 @@ private fun VaultTheme(content: @Composable () -> Unit) {
         primary = Gold, onPrimary = Navy, secondary = Gold, background = Navy,
         surface = Panel, onSurface = Cream, onBackground = Cream,
         surfaceVariant = Color(0xFF202D40), onSurfaceVariant = Muted,
-        outline = Color(0xFF34445B), error = Color(0xFFFF7777)
+        outline = Color(0xFF39332A), error = Color(0xFFFF7777)
     )
-    MaterialTheme(colorScheme = colors, content = content)
+    val shapes = Shapes(
+        small = RoundedCornerShape(12.dp),
+        medium = RoundedCornerShape(18.dp),
+        large = RoundedCornerShape(26.dp)
+    )
+    MaterialTheme(colorScheme = colors, shapes = shapes, content = content)
 }
 
 private class VaultStore(private val activity: FragmentActivity) {
@@ -1425,7 +1430,7 @@ private fun VaultMainApp(activity: MainActivity) {
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Navy)
             )
         }, bottomBar = {
-            NavigationBar(containerColor = Panel, contentColor = Gold) {
+            NavigationBar(containerColor = Color(0xFF111318), contentColor = Gold, tonalElevation = 8.dp) {
                 val tabs = listOf(VaultTab.HOME, VaultTab.BANKS, VaultTab.APPS, VaultTab.HISTORY, VaultTab.REPORTS)
                 val icons = listOf(Icons.Filled.Dashboard, Icons.Filled.AccountBalance, Icons.Filled.Apps, Icons.Filled.History, Icons.Filled.Assessment)
                 tabs.forEachIndexed { index, item ->
@@ -1433,7 +1438,7 @@ private fun VaultMainApp(activity: MainActivity) {
                         icon = { Icon(icons[index], contentDescription = item.title) },
                         label = { Text(item.title, style = MaterialTheme.typography.labelSmall) },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = Gold, selectedTextColor = Gold,
-                            indicatorColor = Color(0xFF34445B), unselectedIconColor = Muted, unselectedTextColor = Muted))
+                            indicatorColor = Color(0xFF3A3020), unselectedIconColor = Muted, unselectedTextColor = Muted))
                 }
             }
         }, floatingActionButton = {
@@ -2410,8 +2415,8 @@ private fun VaultCard(content: @Composable ColumnScope.() -> Unit) {
     Surface(
         color = Panel,
         shape = RoundedCornerShape(22.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Gold.copy(alpha = 0.16f)),
-        shadowElevation = 3.dp,
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF34302A)),
+        shadowElevation = 5.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp), content = content)
@@ -2422,10 +2427,10 @@ private fun QuickTile(label: String, icon: androidx.compose.ui.graphics.vector.I
     Card(
         onClick = onClick,
         modifier = modifier.height(112.dp),
-        colors = CardDefaults.cardColors(containerColor = Panel),
-        shape = RoundedCornerShape(20.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Gold.copy(alpha = 0.22f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF181A20)),
+        shape = RoundedCornerShape(22.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF49402F)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
     ) {
         Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
             Surface(shape = RoundedCornerShape(14.dp), color = Gold.copy(alpha = 0.12f)) {
@@ -2492,15 +2497,22 @@ private fun EntryCard(entry: VaultEntry, reveal: Boolean, toggle: () -> Unit, ed
     }
     VaultCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                when (entry.category) {
-                    "بانک و کارت بانکی" -> Icons.Filled.AccountBalance
-                    "ایمیل" -> Icons.Filled.Email
-                    "وب‌سایت و سرویس آنلاین" -> Icons.Filled.Language
-                    "یادداشت امن" -> Icons.Filled.Notes
-                    else -> Icons.Filled.Apps
-                }, null, tint = Gold
-            )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = Gold.copy(alpha = 0.12f),
+                modifier = Modifier.size(42.dp)
+            ) {
+                Icon(
+                    when (entry.category) {
+                        "بانک و کارت بانکی" -> Icons.Filled.AccountBalance
+                        "ایمیل" -> Icons.Filled.Email
+                        "وب‌سایت و سرویس آنلاین" -> Icons.Filled.Language
+                        "یادداشت امن" -> Icons.Filled.Notes
+                        else -> Icons.Filled.Apps
+                    }, null, tint = Gold,
+                    modifier = Modifier.padding(9.dp).size(24.dp)
+                )
+            }
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(entry.title, color = Cream, fontWeight = FontWeight.Bold)
