@@ -56,11 +56,18 @@ jobs:
           for item in "instagram:www.instagram.com" "gmail:mail.google.com" "yahoo:mail.yahoo.com" "outlook:outlook.live.com" "telegram:telegram.org" "whatsapp:whatsapp.com" "youtube:youtube.com" "facebook:facebook.com" "x:x.com" "netflix:netflix.com" "microsoft:microsoft.com" "icloud:icloud.com" "github:github.com" "linkedin:linkedin.com" "tiktok:tiktok.com" "discord:discord.com" "trustwallet:trustwallet.com" "metamask:metamask.io" "binance:binance.com" "coinbase:coinbase.com" "signal:signal.org" "spotify:spotify.com" "zoom:zoom.us" "dropbox:dropbox.com" "notion:notion.so" "canva:canva.com" "steam:steampowered.com"; do
             name="${item%%:*}"
             domain="${item#*:}"
-            curl -L --fail --silent --show-error --get \
+            logo="app/src/main/res/drawable-nodpi/service_${name}.png"
+            if ! curl -L --fail --silent --show-error --get \
               --data-urlencode "domain_url=https://$domain" --data-urlencode "sz=128" \
-              "https://www.google.com/s2/favicons" \
-              -o "app/src/main/res/drawable-nodpi/service_${name}.png"
-            test -s "app/src/main/res/drawable-nodpi/service_${name}.png"
+              "https://www.google.com/s2/favicons" -o "$logo" \
+              || ! identify "$logo" >/dev/null 2>&1; then
+              rm -f "$logo"
+              initial="${name:0:1}"
+              convert -size 128x128 xc:'#202D40' -fill '#C9A04A' \
+                -gravity center -font DejaVu-Sans-Bold -pointsize 76 \
+                -annotate +0+0 "$initial" "$logo"
+            fi
+            identify "$logo" >/dev/null 2>&1
           done
       - uses: actions/setup-java@v4
         with:
