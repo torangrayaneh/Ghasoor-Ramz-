@@ -1271,7 +1271,7 @@ private fun isValidCardNumber(number: String): Boolean {
 }
 
 private enum class VaultTab(val title: String) {
-    HOME("خانه"), BANKS("بانک‌ها"), APPS("برنامه‌ها"), HISTORY("سوابق رمزها"), REPORTS("گزارش‌ها")
+    HOME("خانه"), BANKS("بانک‌ها"), APPS("برنامه‌ها"), NOTES("یادداشت امن"), HISTORY("سوابق رمزها"), REPORTS("گزارش‌ها")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1487,8 +1487,8 @@ private fun VaultMainApp(activity: MainActivity) {
             )
         }, bottomBar = {
             NavigationBar(containerColor = Color(0xFF111318), contentColor = Gold, tonalElevation = 8.dp) {
-                val tabs = listOf(VaultTab.HOME, VaultTab.BANKS, VaultTab.APPS, VaultTab.HISTORY, VaultTab.REPORTS)
-                val icons = listOf(Icons.Filled.Dashboard, Icons.Filled.AccountBalance, Icons.Filled.Apps, Icons.Filled.History, Icons.Filled.Assessment)
+                val tabs = listOf(VaultTab.HOME, VaultTab.BANKS, VaultTab.APPS, VaultTab.NOTES, VaultTab.HISTORY, VaultTab.REPORTS)
+                val icons = listOf(Icons.Filled.Dashboard, Icons.Filled.AccountBalance, Icons.Filled.Apps, Icons.Filled.Notes, Icons.Filled.History, Icons.Filled.Assessment)
                 tabs.forEachIndexed { index, item ->
                     NavigationBarItem(selected = tab == item, onClick = { tab = item },
                         icon = { Icon(icons[index], contentDescription = item.title) },
@@ -1498,7 +1498,7 @@ private fun VaultMainApp(activity: MainActivity) {
                 }
             }
         }, floatingActionButton = {
-            if (tab == VaultTab.HOME || tab == VaultTab.BANKS || tab == VaultTab.APPS) {
+            if (tab == VaultTab.HOME || tab == VaultTab.BANKS || tab == VaultTab.APPS || tab == VaultTab.NOTES) {
                 FloatingActionButton(onClick = { editing = null; showAdd = true }, containerColor = Gold, contentColor = Navy) {
                     Icon(Icons.Filled.Add, "افزودن رمز")
                 }
@@ -1565,8 +1565,8 @@ private fun VaultMainApp(activity: MainActivity) {
                         }
                         Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            QuickTile("یادداشت امن", Icons.Filled.Notes, Modifier.weight(1f)) { tab = VaultTab.NOTES }
                             QuickTile("سوابق رمز", Icons.Filled.History, Modifier.weight(1f)) { tab = VaultTab.HISTORY }
-                            QuickTile("گزارش‌ها", Icons.Filled.Assessment, Modifier.weight(1f)) { tab = VaultTab.REPORTS }
                         }
                         Spacer(Modifier.height(18.dp))
                         SectionTitle("آخرین اطلاعات")
@@ -1580,8 +1580,9 @@ private fun VaultMainApp(activity: MainActivity) {
                         Spacer(Modifier.height(88.dp))
                     }
                     VaultTab.BANKS -> EntryList("حساب‌ها و کارت‌های بانکی", entries.filter { it.category == "بانک و کارت بانکی" }, revealed, { key -> revealed = if (key in revealed) revealed - key else revealed + key }, { editing = it; showAdd = true }, { entry -> entries = entries - entry; store.save(entries); if (sessionBackupPassword.isNotBlank()) { try { store.writeAutomaticBackup(entries, sessionBackupPassword) } catch (_: Exception) { backupMessage = "ذخیره اطلاعات انجام شد، اما تهیه پشتیبان خودکار ناموفق بود." } } })
-                    VaultTab.APPS -> EntryList("برنامه‌ها، ایمیل و سایر", entries.filter { it.category != "بانک و کارت بانکی" }, revealed, { key -> revealed = if (key in revealed) revealed - key else revealed + key }, { editing = it; showAdd = true }, { entry -> entries = entries - entry; store.save(entries); if (sessionBackupPassword.isNotBlank()) { try { store.writeAutomaticBackup(entries, sessionBackupPassword) } catch (_: Exception) { backupMessage = "ذخیره اطلاعات انجام شد، اما تهیه پشتیبان خودکار ناموفق بود." } } })
-                    VaultTab.HISTORY -> {
+                    VaultTab.APPS -> EntryList("برنامه‌ها، ایمیل و سایر", entries.filter { it.category != "بانک و کارت بانکی" && it.category != "یادداشت امن" }, revealed, { key -> revealed = if (key in revealed) revealed - key else revealed + key }, { editing = it; showAdd = true }, { entry -> entries = entries - entry; store.save(entries); if (sessionBackupPassword.isNotBlank()) { try { store.writeAutomaticBackup(entries, sessionBackupPassword) } catch (_: Exception) { backupMessage = "ذخیره اطلاعات انجام شد، اما تهیه پشتیبان خودکار ناموفق بود." } } })
+                    VaultTab.NOTES -> EntryList("یادداشت‌های امن", entries.filter { it.category == "یادداشت امن" }, revealed, { key -> revealed = if (key in revealed) revealed - key else revealed + key }, { editing = it; showAdd = true }, { entry -> entries = entries - entry; store.save(entries); if (sessionBackupPassword.isNotBlank()) { try { store.writeAutomaticBackup(entries, sessionBackupPassword) } catch (_: Exception) { backupMessage = "ذخیره اطلاعات انجام شد، اما تهیه پشتیبان خودکار ناموفق بود." } } })
+                     VaultTab.HISTORY -> {
                         Spacer(Modifier.height(16.dp)); SectionTitle("سوابق تغییر رمزها")
                         val historyItems = entries.filter { it.history.isNotEmpty() }.sortedByDescending { it.updatedAt }
                         if (historyItems.isEmpty()) EmptyState("هنوز سابقه تغییر رمزی ثبت نشده است. با ویرایش رمزها، نسخه قبلی در این بخش نگهداری می‌شود.")
@@ -1842,7 +1843,7 @@ private fun VaultMainApp(activity: MainActivity) {
         }
         var serviceExpanded by remember { mutableStateOf(false) }
         var passwordVisible by remember { mutableStateOf(false) }
-        var category by remember { mutableStateOf(editing?.category ?: if (tab == VaultTab.BANKS) "بانک و کارت بانکی" else "اپلیکیشن و شبکه اجتماعی") }
+        var category by remember { mutableStateOf(editing?.category ?: when (tab) { VaultTab.BANKS -> "بانک و کارت بانکی"; VaultTab.NOTES -> "یادداشت امن"; else -> "اپلیکیشن و شبکه اجتماعی" }) }
         var username by remember { mutableStateOf(editing?.username ?: "") }
         var secret by remember { mutableStateOf(editing?.secret ?: "") }
         var note by remember { mutableStateOf(editing?.note ?: "") }
@@ -2220,7 +2221,8 @@ private fun VaultMainApp(activity: MainActivity) {
                             OutlinedButton(onClick = { expanded = true }) { Text(category) }
                             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                                 val options = if (tab == VaultTab.BANKS) listOf("بانک و کارت بانکی")
-                                    else if (tab == VaultTab.APPS) listOf("اپلیکیشن و شبکه اجتماعی", "ایمیل", "وب‌سایت و سرویس آنلاین", "یادداشت امن", "سایر")
+                                    else if (tab == VaultTab.APPS) listOf("اپلیکیشن و شبکه اجتماعی", "ایمیل", "وب‌سایت و سرویس آنلاین", "سایر")
+                                    else if (tab == VaultTab.NOTES) listOf("یادداشت امن")
                                     else listOf("بانک و کارت بانکی", "اپلیکیشن و شبکه اجتماعی", "ایمیل", "وب‌سایت و سرویس آنلاین", "یادداشت امن", "سایر")
                                 options.forEach { option ->
                                     DropdownMenuItem(text = { Text(option) }, onClick = { category = option; expanded = false })
