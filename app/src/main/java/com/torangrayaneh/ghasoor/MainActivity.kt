@@ -1823,7 +1823,7 @@ private fun VaultMainApp(activity: MainActivity) {
                 val mime = activity.contentResolver.getType(uri) ?: "application/octet-stream"
                 val bytes = activity.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("خواندن فایل ممکن نشد.")
                 require(bytes.isNotEmpty()) { "فایل خالی است." }
-                require(bytes.size <= 8 * 1024 * 1024) { "حجم هر پیوست باید حداکثر ۸ مگابایت باشد." }
+                require(bytes.size <= 16 * 1024 * 1024) { "حجم هر پیوست در این نسخه حداکثر ۱۶ مگابایت است." }
                 noteAttachments = noteAttachments + VaultAttachment(name, mime, Base64.encodeToString(bytes, Base64.NO_WRAP))
                 Toast.makeText(activity, "پیوست به یادداشت امن اضافه شد.", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) { Toast.makeText(activity, "افزودن پیوست ناموفق بود: ${e.localizedMessage}", Toast.LENGTH_LONG).show() }
@@ -2036,7 +2036,7 @@ private fun VaultMainApp(activity: MainActivity) {
                         OutlinedButton(onClick = { noteAudioPicker.launch(arrayOf("audio/*")) }, modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Filled.MusicNote, null); Spacer(Modifier.width(6.dp)); Text("افزودن فایل صوتی")
                         }
-                        Text("محدودیت ثابت ۸ مگابایت حذف شده است؛ پیوست‌ها رمزگذاری و در پشتیبان نیز نگهداری می‌شوند. ظرفیت عملی به فضای آزاد گوشی و حافظه در دسترس برنامه بستگی دارد.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                        Text("برای جلوگیری از فشار بیش از حد به حافظه، حجم هر پیوست حداکثر ۱۶ مگابایت است. پیوست‌ها همراه اطلاعات گاوصندوق رمزگذاری و در نسخه پشتیبان نگهداری می‌شوند.", color = Muted, style = MaterialTheme.typography.labelSmall)
                         noteAttachments.forEachIndexed { index, attachment ->
                             val isAudio = attachment.mimeType.startsWith("audio/") ||
                                 attachment.name.substringAfterLast('.', "").lowercase() in setOf("mp3", "m4a", "aac", "wav", "ogg", "3gp", "flac")
