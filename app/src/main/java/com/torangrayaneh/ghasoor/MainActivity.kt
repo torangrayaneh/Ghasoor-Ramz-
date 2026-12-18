@@ -22,6 +22,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -2458,7 +2459,7 @@ private fun EmptyState(text: String) {
     VaultCard { Icon(Icons.Filled.Inbox, null, tint = Gold, modifier = Modifier.size(30.dp)); Text(text, color = Muted) }
 }
 @Composable
-private fun EntryList(title: String, list: List<VaultEntry>, revealed: Set<String>, toggle: (String) -> Unit, edit: (VaultEntry) -> Unit, delete: (VaultEntry) -> Unit) {
+private fun ColumnScope.EntryList(title: String, list: List<VaultEntry>, revealed: Set<String>, toggle: (String) -> Unit, edit: (VaultEntry) -> Unit, delete: (VaultEntry) -> Unit) {
     var query by remember { mutableStateOf("") }
     val filtered = remember(list, query) {
         val q = query.trim()
@@ -2511,95 +2512,126 @@ private fun EntryCard(entry: VaultEntry, reveal: Boolean, toggle: () -> Unit, ed
         }, 60_000L)
         Toast.makeText(context, "$label کپی شد؛ کلیپ‌بورد پس از ۶۰ ثانیه پاک می‌شود.", Toast.LENGTH_SHORT).show()
     }
+    var bankExpanded by remember(entry.title, entry.updatedAt) { mutableStateOf(false) }
+    val isBankCard = entry.category == "بانک و کارت بانکی"
+    val pan = entry.cardNumber.ifBlank { entry.username }
+    val detectedBank = remember(pan) { detectIranBank(pan) }
+    val displayBankName = entry.bankName.ifBlank { detectedBank?.name ?: entry.title }
+    val bankLogoResId = remember(detectedBank?.logo) {
+        detectedBank?.logo?.let { context.resources.getIdentifier(it, "drawable", context.packageName) } ?: 0
+    }
+
     VaultCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = Gold.copy(alpha = 0.12f),
-                modifier = Modifier.size(42.dp)
+        if (isBankCard) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { bankExpanded = !bankExpanded }.padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color.White,
+                    modifier = Modifier.size(52.dp)
+                ) {
+                    if (bankLogoResId != 0) {
+                        Image(
+                            painter = painterResource(bankLogoResId),
+                            contentDescription = "آرم $displayBankName",
+                            modifier = Modifier.fillMaxSize().padding(5.dp),
+                            contentScale = ContentScale.Fit
+                        )
+                    } else {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.AccountBalance, "آرم بانک", tint = Gold, modifier = Modifier.size(30.dp))
+                        }
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(displayBankName, color = Cream, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (pan.isNotBlank()) "•••• •••• •••• ${pan.takeLast(4)}" else "شماره کارت ثبت نشده",
+                        color = Muted,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(if (bankExpanded) "برای بستن، لمس کنید" else "برای مشاهده اطلاعات کارت لمس کنید",
+                        color = Gold, style = MaterialTheme.typography.labelSmall)
+                }
                 Icon(
-                    when (entry.category) {
-                        "بانک و کارت بانکی" -> Icons.Filled.AccountBalance
-                        "ایمیل" -> Icons.Filled.Email
-                        "وب‌سایت و سرویس آنلاین" -> Icons.Filled.Language
-                        "یادداشت امن" -> Icons.Filled.Notes
-                        else -> Icons.Filled.Apps
-                    }, null, tint = Gold,
-                    modifier = Modifier.padding(9.dp).size(24.dp)
+                    if (bankExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = if (bankExpanded) "بستن جزئیات کارت" else "نمایش جزئیات کارت",
+                    tint = Gold
                 )
-            }
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(entry.title, color = Cream, fontWeight = FontWeight.Bold)
-                Text(entry.category, color = Gold, style = MaterialTheme.typography.labelSmall)
-            }
-            if (entry.category == "بانک و کارت بانکی") {
-                val bankLogo = remember(entry.cardNumber, entry.username) {
-                    detectIranBank(entry.cardNumber.ifBlank { entry.username })?.logo
+                IconButton(onClick = edit) {
+                    Icon(Icons.Filled.Edit, "ویرایش کارت بانکی", tint = Muted)
                 }
-                val logoResId = remember(bankLogo) {
-                    bankLogo?.let { context.resources.getIdentifier(it, "drawable", context.packageName) } ?: 0
-                }
-                if (logoResId != 0) {
-                    Surface(shape = RoundedCornerShape(8.dp), color = Color.White, modifier = Modifier.size(34.dp)) {
-                        Image(painter = painterResource(logoResId), contentDescription = "آرم بانک",
-                            modifier = Modifier.fillMaxSize().padding(4.dp), contentScale = ContentScale.Fit)
+            }
+
+            if (bankExpanded) {
+                HorizontalDivider(color = Color(0xFF34302A))
+                if (pan.isNotBlank()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("شماره کارت: ${if (reveal) pan else "•••• •••• •••• " + pan.takeLast(4)}",
+                            color = Muted, modifier = Modifier.weight(1f))
+                        if (reveal) IconButton(onClick = { copyText("شماره کارت", pan) }) {
+                            Icon(Icons.Filled.ContentCopy, "کپی شماره کارت", tint = Gold)
+                        }
                     }
-                } else {
-                    Icon(Icons.Filled.AccountBalance, "آرم بانک", tint = Gold, modifier = Modifier.size(28.dp))
                 }
-            }
-            IconButton(onClick = edit) { Icon(Icons.Filled.Edit, "ویرایش", tint = Muted) }
-        }
-        if (entry.category == "بانک و کارت بانکی") {
-            if (entry.bankName.isNotBlank()) Text("بانک: ${entry.bankName}", color = Gold, fontWeight = FontWeight.SemiBold)
-            val pan = entry.cardNumber.ifBlank { entry.username }
-            if (pan.isNotBlank()) {
+                if (entry.cardHolder.isNotBlank()) Text("صاحب کارت: ${if (reveal) entry.cardHolder else "••••••••"}", color = Muted)
+                if (entry.expiry.isNotBlank()) Text("انقضا: ${if (reveal) entry.expiry else "••/••••"}", color = Muted)
+                if (entry.cvv2.isNotBlank()) Text("CVV2: ${if (reveal) entry.cvv2 else "••••"}", color = Muted)
+                if (entry.iban.isNotBlank()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("شبا: ${if (reveal) entry.iban else entry.iban.take(6) + "••••••••••••••••••"}",
+                            color = Muted, modifier = Modifier.weight(1f))
+                        if (reveal) IconButton(onClick = { copyText("شبا", entry.iban) }) {
+                            Icon(Icons.Filled.ContentCopy, "کپی شبا", tint = Gold)
+                        }
+                    }
+                }
+                listOf(
+                    "رمز اول کارت" to entry.cardPin1,
+                    "رمز دوم کارت" to entry.cardPin2,
+                    "رمز همراه‌بانک" to entry.mobileBankPassword,
+                    "رمز اینترنت‌بانک" to entry.internetBankPassword
+                ).filter { it.second.isNotBlank() }.forEach { (label, value) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Lock, contentDescription = null, tint = Gold, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("$label: ${if (reveal) value else "••••••••"}", color = Muted, modifier = Modifier.weight(1f))
+                        if (reveal) IconButton(onClick = { copyText(label, value) }) {
+                            Icon(Icons.Filled.ContentCopy, "کپی $label", tint = Gold)
+                        }
+                    }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "شماره کارت: ${if (reveal) pan else "•••• •••• •••• " + pan.takeLast(4)}",
-                        color = Muted, modifier = Modifier.weight(1f)
-                    )
-                    if (reveal) IconButton(onClick = { copyText("شماره کارت", pan) }) {
-                        Icon(Icons.Filled.ContentCopy, "کپی شماره کارت", tint = Gold)
+                    Text("نمایش / مخفی‌سازی اطلاعات حساس", color = Muted,
+                        modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
+                    IconButton(onClick = toggle) {
+                        Icon(if (reveal) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                            "نمایش یا پنهان کردن اطلاعات حساس کارت", tint = Gold)
                     }
                 }
-            }
-            if (entry.cardHolder.isNotBlank()) Text("صاحب کارت: ${if (reveal) entry.cardHolder else "••••••••"}", color = Muted)
-            if (entry.expiry.isNotBlank()) Text("انقضا: ${if (reveal) entry.expiry else "••/••••"}", color = Muted)
-            if (entry.cvv2.isNotBlank()) Text("CVV2: ${if (reveal) entry.cvv2 else "••••"}", color = Muted)
-            if (entry.iban.isNotBlank()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "شبا: ${if (reveal) entry.iban else entry.iban.take(6) + "••••••••••••••••••"}",
-                        color = Muted, modifier = Modifier.weight(1f)
-                    )
-                    if (reveal) IconButton(onClick = { copyText("شبا", entry.iban) }) {
-                        Icon(Icons.Filled.ContentCopy, "کپی شبا", tint = Gold)
-                    }
-                }
-            }
-            listOf(
-                "رمز اول کارت" to entry.cardPin1,
-                "رمز دوم کارت" to entry.cardPin2,
-                "رمز همراه‌بانک" to entry.mobileBankPassword,
-                "رمز اینترنت‌بانک" to entry.internetBankPassword
-            ).filter { it.second.isNotBlank() }.forEach { (label, value) ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Lock, contentDescription = null, tint = Gold, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("$label: ${if (reveal) value else "••••••••"}", color = Muted, modifier = Modifier.weight(1f))
-                    if (reveal) IconButton(onClick = { copyText(label, value) }) {
-                        Icon(Icons.Filled.ContentCopy, "کپی $label", tint = Gold)
-                    }
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("نمایش / مخفی‌سازی اطلاعات حساس", color = Muted, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
-                IconButton(onClick = toggle) { Icon(if (reveal) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, "نمایش یا پنهان کردن تمام اطلاعات کارت", tint = Gold) }
             }
         } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(shape = RoundedCornerShape(12.dp), color = Gold.copy(alpha = 0.12f), modifier = Modifier.size(42.dp)) {
+                    Icon(
+                        when (entry.category) {
+                            "ایمیل" -> Icons.Filled.Email
+                            "وب‌سایت و سرویس آنلاین" -> Icons.Filled.Language
+                            "یادداشت امن" -> Icons.Filled.Notes
+                            else -> Icons.Filled.Apps
+                        }, null, tint = Gold, modifier = Modifier.padding(9.dp).size(24.dp)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(entry.title, color = Cream, fontWeight = FontWeight.Bold)
+                    Text(entry.category, color = Gold, style = MaterialTheme.typography.labelSmall)
+                }
+                IconButton(onClick = edit) { Icon(Icons.Filled.Edit, "ویرایش", tint = Muted) }
+            }
             if (entry.username.isNotBlank()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("شناسه: ${entry.username}", color = Muted, modifier = Modifier.weight(1f))
@@ -2613,10 +2645,13 @@ private fun EntryCard(entry: VaultEntry, reveal: Boolean, toggle: () -> Unit, ed
                 if (reveal && entry.secret.isNotBlank()) IconButton(onClick = { copyText("رمز", entry.secret) }) {
                     Icon(Icons.Filled.ContentCopy, "کپی رمز", tint = Gold)
                 }
-                IconButton(onClick = toggle) { Icon(if (reveal) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, "نمایش یا پنهان کردن رمز", tint = Gold) }
+                IconButton(onClick = toggle) {
+                    Icon(if (reveal) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                        "نمایش یا پنهان کردن رمز", tint = Gold)
+                }
             }
         }
-        if (entry.cardPhoto.isNotBlank()) {
+        if (entry.cardPhoto.isNotBlank() && (!isBankCard || bankExpanded)) {
             val photoBytes = remember(entry.cardPhoto) { Base64.decode(entry.cardPhoto, Base64.NO_WRAP) }
             val photoBitmap = remember(entry.cardPhoto) { BitmapFactory.decodeByteArray(photoBytes, 0, photoBytes.size)?.asImageBitmap() }
             if (photoBitmap != null) Image(bitmap = photoBitmap, contentDescription = "عکس کارت بانکی ${entry.title}",
