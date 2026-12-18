@@ -34,15 +34,9 @@ jobs:
             logo="app/src/main/res/drawable-nodpi/service_${name}.png"
             if ! curl -L --fail --silent --show-error --get \
               --data-urlencode "domain_url=https://$domain" --data-urlencode "sz=128" \
-              "https://www.google.com/s2/favicons" -o "$logo" \
-              || ! identify "$logo" >/dev/null 2>&1; then
+              "https://www.google.com/s2/favicons" -o "$logo"; then
               rm -f "$logo"
-              initial="${name:0:1}"
-              convert -size 128x128 xc:'#202D40' -fill '#C9A04A' \
-                -gravity center -font DejaVu-Sans-Bold -pointsize 76 \
-                -annotate +0+0 "$initial" "$logo"
             fi
-            identify "$logo" >/dev/null 2>&1
           done
       - uses: actions/setup-java@v4
         with:
