@@ -1450,7 +1450,10 @@ private fun VaultMainApp(activity: MainActivity) {
                 }
             }
         }) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
+            Column(
+                Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)
+                    .then(if (tab == VaultTab.HOME) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+            ) {
                 when (tab) {
                     VaultTab.HOME -> {
                         Spacer(Modifier.height(10.dp))
@@ -1515,9 +1518,12 @@ private fun VaultMainApp(activity: MainActivity) {
                         SectionTitle("آخرین اطلاعات")
                         val recent = entries.sortedByDescending { it.updatedAt }.take(3)
                         if (recent.isEmpty()) EmptyState("هنوز اطلاعاتی ثبت نشده است.")
-                        else LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(recent) { entry -> EntryCard(entry, revealed.contains(entry.title), { revealed = if (revealed.contains(entry.title)) revealed - entry.title else revealed + entry.title }, { editing = entry; showAdd = true }, { entries = entries - entry; store.save(entries); if (sessionBackupPassword.isNotBlank()) { try { store.writeAutomaticBackup(entries, sessionBackupPassword) } catch (_: Exception) { backupMessage = "ذخیره اطلاعات انجام شد، اما تهیه پشتیبان خودکار ناموفق بود." } } }) }
+                        else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            recent.forEach { entry ->
+                                EntryCard(entry, revealed.contains(entry.title), { revealed = if (revealed.contains(entry.title)) revealed - entry.title else revealed + entry.title }, { editing = entry; showAdd = true }, { entries = entries - entry; store.save(entries); if (sessionBackupPassword.isNotBlank()) { try { store.writeAutomaticBackup(entries, sessionBackupPassword) } catch (_: Exception) { backupMessage = "ذخیره اطلاعات انجام شد، اما تهیه پشتیبان خودکار ناموفق بود." } } })
+                            }
                         }
+                        Spacer(Modifier.height(88.dp))
                     }
                     VaultTab.BANKS -> EntryList("حساب‌ها و کارت‌های بانکی", entries.filter { it.category == "بانک و کارت بانکی" }, revealed, { key -> revealed = if (key in revealed) revealed - key else revealed + key }, { editing = it; showAdd = true }, { entry -> entries = entries - entry; store.save(entries); if (sessionBackupPassword.isNotBlank()) { try { store.writeAutomaticBackup(entries, sessionBackupPassword) } catch (_: Exception) { backupMessage = "ذخیره اطلاعات انجام شد، اما تهیه پشتیبان خودکار ناموفق بود." } } })
                     VaultTab.APPS -> EntryList("برنامه‌ها، ایمیل و سایر", entries.filter { it.category != "بانک و کارت بانکی" }, revealed, { key -> revealed = if (key in revealed) revealed - key else revealed + key }, { editing = it; showAdd = true }, { entry -> entries = entries - entry; store.save(entries); if (sessionBackupPassword.isNotBlank()) { try { store.writeAutomaticBackup(entries, sessionBackupPassword) } catch (_: Exception) { backupMessage = "ذخیره اطلاعات انجام شد، اما تهیه پشتیبان خودکار ناموفق بود." } } })
