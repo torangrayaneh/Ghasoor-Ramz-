@@ -2561,9 +2561,6 @@ private fun EntryCard(entry: VaultEntry, reveal: Boolean, toggle: () -> Unit, ed
                     contentDescription = if (bankExpanded) "بستن جزئیات کارت" else "نمایش جزئیات کارت",
                     tint = Gold
                 )
-                IconButton(onClick = edit) {
-                    Icon(Icons.Filled.Edit, "ویرایش کارت بانکی", tint = Muted)
-                }
             }
 
             if (bankExpanded) {
