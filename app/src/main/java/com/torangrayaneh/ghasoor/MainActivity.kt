@@ -1453,7 +1453,7 @@ private fun VaultMainApp(activity: MainActivity) {
         }) { padding ->
             Column(
                 Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp).imePadding()
-                    .then(if (tab == VaultTab.HOME) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                    .then(if (tab == VaultTab.HOME || tab == VaultTab.REPORTS) Modifier.verticalScroll(rememberScrollState()) else Modifier)
             ) {
                 when (tab) {
                     VaultTab.HOME -> {
