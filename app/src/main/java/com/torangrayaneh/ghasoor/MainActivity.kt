@@ -112,6 +112,38 @@ private val Cream = Color(0xFFF5F1E8)
 
 data class VaultAttachment(val name: String, val mimeType: String, val dataBase64: String)
 
+private fun isVaultAudio(attachment: VaultAttachment): Boolean =
+    attachment.mimeType.startsWith("audio/") ||
+        attachment.name.substringAfterLast('.', "").lowercase() in
+        setOf("mp3", "m4a", "aac", "wav", "ogg", "3gp", "flac")
+
+private fun playVaultAudio(context: Context, attachment: VaultAttachment) {
+    var temp: File? = null
+    var player: MediaPlayer? = null
+    try {
+        val bytes = Base64.decode(attachment.dataBase64, Base64.NO_WRAP)
+        val extension = attachment.name.substringAfterLast('.', "tmp")
+            .lowercase().filter { it.isLetterOrDigit() }.take(8).ifBlank { "tmp" }
+        temp = File.createTempFile("vault-audio-", ".$extension", context.cacheDir)
+        temp.writeBytes(bytes)
+        player = MediaPlayer()
+        player.setDataSource(temp.absolutePath)
+        player.setOnCompletionListener { it.release(); temp.delete() }
+        player.setOnErrorListener { mp, _, _ ->
+            mp.release()
+            temp.delete()
+            Toast.makeText(context, "پخش فایل صوتی ناموفق بود.", Toast.LENGTH_LONG).show()
+            true
+        }
+        player.setOnPreparedListener { it.start() }
+        player.prepareAsync()
+    } catch (e: Exception) {
+        player?.release()
+        temp?.delete()
+        Toast.makeText(context, "پخش فایل صوتی ناموفق بود: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+    }
+}
+
 private fun vaultAttachmentsJson(items: List<VaultAttachment>): JSONArray = JSONArray().apply {
     items.forEach { item -> put(JSONObject().put("name", item.name).put("mimeType", item.mimeType).put("dataBase64", item.dataBase64)) }
 }
@@ -1831,21 +1863,7 @@ private fun VaultMainApp(activity: MainActivity) {
         val noteImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::addNoteAttachment) }
         val noteFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::addNoteAttachment) }
         val noteAudioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::addNoteAttachment) }
-        fun playNoteAudio(attachment: VaultAttachment) {
-            try {
-                val bytes = Base64.decode(attachment.dataBase64, Base64.NO_WRAP)
-                val temp = File.createTempFile("vault-audio-", ".tmp", activity.cacheDir)
-                temp.writeBytes(bytes)
-                val player = MediaPlayer()
-                player.setDataSource(temp.absolutePath)
-                player.setOnCompletionListener { it.release(); temp.delete() }
-                player.setOnErrorListener { mp, _, _ -> mp.release(); temp.delete(); true }
-                player.setOnPreparedListener { it.start() }
-                player.prepareAsync()
-            } catch (e: Exception) {
-                Toast.makeText(activity, "پخش فایل صوتی ناموفق بود: " + e.localizedMessage, Toast.LENGTH_LONG).show()
-            }
-        }
+        fun playNoteAudio(attachment: VaultAttachment) = playVaultAudio(activity, attachment)
         val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
             if (uri != null) {
                 try {
@@ -2714,10 +2732,20 @@ private fun EntryCard(entry: VaultEntry, reveal: Boolean, toggle: () -> Unit, ed
                 if (entry.attachments.isNotEmpty()) {
                     Text("پیوست‌ها: ${entry.attachments.size}", color = Gold, style = MaterialTheme.typography.labelMedium)
                     if (reveal) entry.attachments.forEach { attachment ->
+                        val audioAttachment = isVaultAudio(attachment)
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(if (attachment.mimeType.startsWith("image/")) Icons.Filled.Image else Icons.Filled.InsertDriveFile, null, tint = Gold)
+                            Icon(
+                                when {
+                                    attachment.mimeType.startsWith("image/") -> Icons.Filled.Image
+                                    audioAttachment -> Icons.Filled.MusicNote
+                                    else -> Icons.Filled.InsertDriveFile
+                                }, null, tint = Gold
+                            )
                             Text(attachment.name, color = Cream, modifier = Modifier.weight(1f), maxLines = 1)
                             Text("${Base64.decode(attachment.dataBase64, Base64.NO_WRAP).size / 1024} KB", color = Muted, style = MaterialTheme.typography.labelSmall)
+                            if (audioAttachment) IconButton(onClick = { playVaultAudio(context, attachment) }) {
+                                Icon(Icons.Filled.PlayArrow, "پخش فایل صوتی", tint = Gold)
+                            }
                         }
                         if (attachment.mimeType.startsWith("image/")) {
                             val imageBytes = remember(attachment.dataBase64) { Base64.decode(attachment.dataBase64, Base64.NO_WRAP) }
