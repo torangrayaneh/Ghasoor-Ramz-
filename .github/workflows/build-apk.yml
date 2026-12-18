@@ -62,6 +62,10 @@ jobs:
               "https://www.google.com/s2/favicons" -o "$logo"; then
               rm -f "$logo"
             fi
+            # Google may return an HTML error or an unsupported image; keep only valid PNGs.
+            if [ -f "$logo" ] && ! python3 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); d=p.read_bytes(); sys.exit(0 if d.startswith(b"\\x89PNG\\r\\n\\x1a\\n") else 1)' "$logo"; then
+              rm -f "$logo"
+            fi
           done
       - uses: actions/setup-java@v4
         with:
