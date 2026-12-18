@@ -1,8 +1,6 @@
 package com.torangrayaneh.ghasoor
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -10,27 +8,51 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.net.URL
-import java.net.URLEncoder
-import java.util.concurrent.ConcurrentHashMap
+import java.util.Locale
 
-private object ServiceFaviconCache {
-    val images = ConcurrentHashMap<String, Bitmap>()
+/**
+ * Fully offline service marks. No favicon, DNS, HTTP or other network requests.
+ * The mark is bundled/rendered locally and never transmits the selected domain.
+ */
+private data class LocalBrand(val mark: String, val color: Color)
+
+private fun localBrand(name: String): LocalBrand {
+    val n = name.lowercase(Locale.ROOT)
+    return when {
+        "instagram" in n -> LocalBrand("◎", Color(0xFFE1306C))
+        "gmail" in n -> LocalBrand("M", Color(0xFFEA4335))
+        "google" in n -> LocalBrand("G", Color(0xFF4285F4))
+        "yahoo" in n -> LocalBrand("Y!", Color(0xFF6001D2))
+        "outlook" in n || "hotmail" in n || "microsoft" in n -> LocalBrand("O", Color(0xFF1686D9))
+        "telegram" in n -> LocalBrand("➤", Color(0xFF229ED9))
+        "whatsapp" in n -> LocalBrand("◉", Color(0xFF25D366))
+        "youtube" in n -> LocalBrand("▶", Color(0xFFFF0033))
+        "facebook" in n -> LocalBrand("f", Color(0xFF1877F2))
+        "netflix" in n -> LocalBrand("N", Color(0xFFE50914))
+        "apple" in n || "icloud" in n -> LocalBrand("●", Color(0xFF8E8E93))
+        "github" in n -> LocalBrand("GH", Color(0xFF6E5494))
+        "linkedin" in n -> LocalBrand("in", Color(0xFF0A66C2))
+        "tiktok" in n -> LocalBrand("♪", Color(0xFF25F4EE))
+        "discord" in n -> LocalBrand("◈", Color(0xFF5865F2))
+        "trust wallet" in n || "trustwallet" in n -> LocalBrand("T", Color(0xFF3375BB))
+        "metamask" in n -> LocalBrand("M", Color(0xFFE2761B))
+        "binance" in n -> LocalBrand("B", Color(0xFFF3BA2F))
+        "coinbase" in n -> LocalBrand("C", Color(0xFF1652F0))
+        "spotify" in n -> LocalBrand("≋", Color(0xFF1DB954))
+        "signal" in n -> LocalBrand("S", Color(0xFF3A76F0))
+        "zoom" in n -> LocalBrand("Z", Color(0xFF2D8CFF))
+        "dropbox" in n -> LocalBrand("D", Color(0xFF0061FF))
+        "notion" in n -> LocalBrand("N", Color(0xFF222222))
+        "canva" in n -> LocalBrand("C", Color(0xFF00C4CC))
+        "steam" in n -> LocalBrand("S", Color(0xFF1B2838))
+        else -> LocalBrand(n.trim().take(2).uppercase(Locale.ROOT).ifBlank { "•" }, Color(0xFFB89B58))
+    }
 }
 
 internal fun serviceWebsiteFor(name: String): String {
@@ -56,11 +78,6 @@ internal fun serviceWebsiteFor(name: String): String {
     return if (domain.startsWith("http")) domain else "https://$domain"
 }
 
-/**
- * Loads the service's own website favicon once and caches it locally.
- * No account names, passwords or vault records are sent; only the public site
- * domain is requested from Google's public favicon endpoint.
- */
 @Composable
 internal fun ServiceLogo(
     serviceName: String,
@@ -69,50 +86,14 @@ internal fun ServiceLogo(
     fallbackText: String,
     fallbackColor: Color
 ) {
-    var logo by remember(serviceName, website) { mutableStateOf<Bitmap?>(null) }
-    val domain = remember(serviceName, website) {
-        val candidate = website.ifBlank { serviceWebsiteFor(serviceName) }
-        runCatching {
-            val host = java.net.URI(if (candidate.startsWith("http")) candidate else "https://$candidate").host
-            host?.removePrefix("www.") ?: serviceName
-        }.getOrDefault(serviceName)
-    }
-    LaunchedEffect(domain) {
-        logo = ServiceFaviconCache.images[domain]
-        if (logo == null) {
-            logo = withContext(Dispatchers.IO) {
-                runCatching {
-                    val encoded = URLEncoder.encode("https://$domain", "UTF-8")
-                    val connection = URL("https://www.google.com/s2/favicons?domain_url=$encoded&sz=128")
-                        .openConnection()
-                    connection.connectTimeout = 5000
-                    connection.readTimeout = 5000
-                    connection.getInputStream().use { BitmapFactory.decodeStream(it) }
-                }.getOrNull()?.also { ServiceFaviconCache.images[domain] = it }
-            }
-        }
-    }
-    Surface(
-        modifier = Modifier.padding(0.dp),
-        shape = RoundedCornerShape(10.dp),
-        color = if (logo == null) fallbackColor.copy(alpha = 0.16f) else Color.White
-    ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            val image = logo
-            if (image != null) {
-                Image(
-                    bitmap = image.asImageBitmap(),
-                    contentDescription = "لوگوی رسمی $serviceName",
-                    modifier = Modifier.fillMaxSize().padding(4.dp),
-                    contentScale = ContentScale.Fit
-                )
-            } else {
-                Text(fallbackText, color = fallbackColor, fontWeight = FontWeight.ExtraBold)
-            }
+    val brand = localBrand(serviceName)
+    Surface(shape = RoundedCornerShape(10.dp), color = Color.White) {
+        Box(Modifier.fillMaxSize().padding(3.dp), contentAlignment = Alignment.Center) {
+            Text(brand.mark.ifBlank { fallbackText }, color = brand.color.takeIf { brand.mark.isNotBlank() } ?: fallbackColor,
+                fontWeight = FontWeight.Black, maxLines = 1)
         }
     }
 }
-
 
 internal data class DiscoveredService(val name: String, val website: String)
 
@@ -132,8 +113,8 @@ internal fun saveDiscoveredService(context: android.content.Context, service: Di
     prefs.edit().putStringSet("custom_services", all).apply()
 }
 
-/** Finds a likely official homepage. The user confirms the result before saving it. */
-internal suspend fun discoverServiceWebsite(serviceName: String): String? = withContext(Dispatchers.IO) {
+/** Offline catalog only. Unknown services must have their URL entered manually. */
+internal suspend fun discoverServiceWebsite(serviceName: String): String? {
     val known = mapOf(
         "trust wallet" to "https://trustwallet.com", "trustwallet" to "https://trustwallet.com",
         "metamask" to "https://metamask.io", "binance" to "https://www.binance.com",
@@ -142,26 +123,5 @@ internal suspend fun discoverServiceWebsite(serviceName: String): String? = with
         "dropbox" to "https://www.dropbox.com", "notion" to "https://www.notion.so",
         "canva" to "https://www.canva.com", "steam" to "https://store.steampowered.com"
     )
-    known[serviceName.trim().lowercase()]?.let { return@withContext it }
-    runCatching {
-        val query = URLEncoder.encode("$serviceName official website", "UTF-8")
-        val connection = URL("https://html.duckduckgo.com/html/?q=$query").openConnection()
-            as java.net.HttpURLConnection
-        connection.connectTimeout = 7000
-        connection.readTimeout = 7000
-        connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Android) AppleWebKit/537.36 Chrome/120 Safari/537.36")
-        val html = connection.inputStream.bufferedReader().use { it.readText() }
-        connection.disconnect()
-        val href = Regex("""class=["'][^"']*result__a[^"']*["'][^>]*href=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-            .find(html)?.groupValues?.getOrNull(1) ?: return@runCatching null
-        val decodedHref = href.replace("&amp;", "&")
-        val target = runCatching {
-            val uri = java.net.URI(decodedHref)
-            val uddg = uri.rawQuery?.split("&")?.firstOrNull { it.startsWith("uddg=") }?.substringAfter("uddg=")
-            if (uddg != null) java.net.URLDecoder.decode(uddg, "UTF-8") else decodedHref
-        }.getOrDefault(decodedHref)
-        val host = java.net.URI(target).host?.lowercase()?.removePrefix("www.") ?: return@runCatching null
-        if (!host.contains(".") || host.endsWith(".duckduckgo.com")) return@runCatching null
-        "https://$host"
-    }.getOrNull()
+    return known[serviceName.trim().lowercase(Locale.ROOT)]
 }
