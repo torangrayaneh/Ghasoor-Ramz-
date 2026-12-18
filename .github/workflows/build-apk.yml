@@ -76,6 +76,19 @@ jobs:
           gradle-version: '8.9'
       - name: Build signed release APK
         run: gradle --no-daemon :app:assembleRelease
+      - name: Verify APK has no network permissions
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
+          test -n "$AAPT"
+          PERMISSIONS="$("$AAPT" dump permissions "$APK")"
+          printf '%s\\n' "$PERMISSIONS"
+          if printf '%s' "$PERMISSIONS" | grep -Eq 'android.permission.(INTERNET|ACCESS_NETWORK_STATE)'; then
+            echo "::error::The release APK unexpectedly requests network permissions."
+            exit 1
+          fi
       - name: Verify release APK signature
         run: |
           APK="app/build/outputs/apk/release/app-release.apk"
