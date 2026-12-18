@@ -1452,7 +1452,7 @@ private fun VaultMainApp(activity: MainActivity) {
             }
         }) { padding ->
             Column(
-                Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)
+                Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp).imePadding()
                     .then(if (tab == VaultTab.HOME) Modifier.verticalScroll(rememberScrollState()) else Modifier)
             ) {
                 when (tab) {
@@ -1532,7 +1532,7 @@ private fun VaultMainApp(activity: MainActivity) {
                         Spacer(Modifier.height(16.dp)); SectionTitle("سوابق تغییر رمزها")
                         val historyItems = entries.filter { it.history.isNotEmpty() }.sortedByDescending { it.updatedAt }
                         if (historyItems.isEmpty()) EmptyState("هنوز سابقه تغییر رمزی ثبت نشده است. با ویرایش رمزها، نسخه قبلی در این بخش نگهداری می‌شود.")
-                        else LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        else LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(historyItems) { e ->
                                 VaultCard {
                                     Text(e.title, color = Cream, fontWeight = FontWeight.Bold)
