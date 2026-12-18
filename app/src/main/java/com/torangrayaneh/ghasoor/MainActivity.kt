@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.ContentValues
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -2096,11 +2098,11 @@ private fun VaultMainApp(activity: MainActivity) {
                                 if (isDiscoveringService) {
                                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                     Spacer(Modifier.width(8.dp))
-                                    Text("در حال جستجوی سایت و لوگو...")
+                                    Text("در حال بررسی فهرست آفلاین...")
                                 } else {
                                     Icon(Icons.Filled.Search, contentDescription = null)
                                     Spacer(Modifier.width(8.dp))
-                                    Text("یافتن خودکار آدرس سایت و لوگو")
+                                    Text("پیشنهاد آدرس از فهرست آفلاین")
                                 }
                             }
                             Text(
@@ -2493,7 +2495,15 @@ private fun EntryCard(entry: VaultEntry, reveal: Boolean, toggle: () -> Unit, ed
         if (value.isBlank()) return
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText(label, value))
-        Toast.makeText(context, "$label کپی شد", Toast.LENGTH_SHORT).show()
+        // Clear copied secrets after 60 seconds, but never erase a newer clipboard item.
+        Handler(Looper.getMainLooper()).postDelayed({
+            val current = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+            if (current == value) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) cm.clearPrimaryClip()
+                else cm.setPrimaryClip(ClipData.newPlainText("", ""))
+            }
+        }, 60_000L)
+        Toast.makeText(context, "$label کپی شد؛ کلیپ‌بورد پس از ۶۰ ثانیه پاک می‌شود.", Toast.LENGTH_SHORT).show()
     }
     VaultCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
