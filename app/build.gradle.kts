@@ -13,8 +13,8 @@ android {
         // Apache POI 5.4.1 requires Android API 26 or newer.
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "2.4"
+        versionCode = 16
+        versionName = "2.5"
         // The target Poco handset uses ARM; omit emulator-only x86 binaries to keep the APK compact.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
