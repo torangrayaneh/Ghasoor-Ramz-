@@ -2489,7 +2489,7 @@ private fun ColumnScope.EntryList(title: String, list: List<VaultEntry>, reveale
     )
     if (list.isEmpty()) EmptyState("هنوز موردی در این بخش ثبت نشده است.")
     else if (filtered.isEmpty()) EmptyState("نتیجه‌ای برای «$query» پیدا نشد.")
-    else LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    else LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items(filtered, key = { it.title + it.updatedAt }) { e ->
             EntryCard(e, e.title in revealed, { toggle(e.title) }, { edit(e) }, { delete(e) })
         }
