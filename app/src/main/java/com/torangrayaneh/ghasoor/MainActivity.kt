@@ -109,6 +109,21 @@ private val Gold = Color(0xFFD8B56D)
 private val Muted = Color(0xFFA4A6AE)
 private val Cream = Color(0xFFF5F1E8)
 
+data class VaultAttachment(val name: String, val mimeType: String, val dataBase64: String)
+
+private fun vaultAttachmentsJson(items: List<VaultAttachment>): JSONArray = JSONArray().apply {
+    items.forEach { item -> put(JSONObject().put("name", item.name).put("mimeType", item.mimeType).put("dataBase64", item.dataBase64)) }
+}
+
+private fun parseVaultAttachments(owner: JSONObject): List<VaultAttachment> {
+    val array = owner.optJSONArray("attachments") ?: return emptyList()
+    return (0 until array.length()).mapNotNull { index ->
+        val item = array.optJSONObject(index) ?: return@mapNotNull null
+        val data = item.optString("dataBase64")
+        if (data.isBlank()) null else VaultAttachment(item.optString("name", "پیوست"), item.optString("mimeType", "application/octet-stream"), data)
+    }
+}
+
 data class VaultEntry(
     val title: String,
     val category: String,
@@ -129,7 +144,8 @@ data class VaultEntry(
     val cardPin2: String = "",
     val mobileBankPassword: String = "",
     val internetBankPassword: String = "",
-    val website: String = ""
+    val website: String = "",
+    val attachments: List<VaultAttachment> = emptyList()
 )
 
 class MainActivity : FragmentActivity() {
@@ -248,7 +264,7 @@ private class VaultStore(private val activity: FragmentActivity) {
                 (0 until oldHistory.length()).map { oldHistory.getString(it) }, o.optString("cardPhoto", ""),
                 o.optString("cardNumber", o.optString("username", "")), o.optString("cardHolder", ""),
                 o.optString("cvv2", ""), o.optString("expiry", ""), o.optString("iban", ""), o.optString("bankName", ""), o.optString("cardBackPhoto", ""),
-                o.optString("cardPin1", ""), o.optString("cardPin2", ""), o.optString("mobileBankPassword", ""), o.optString("internetBankPassword", ""), o.optString("website", ""))
+                o.optString("cardPin1", ""), o.optString("cardPin2", ""), o.optString("mobileBankPassword", ""), o.optString("internetBankPassword", ""), o.optString("website", ""), attachments = parseVaultAttachments(o))
         }
     }
     fun save(entries: List<VaultEntry>) {
@@ -263,7 +279,8 @@ private class VaultStore(private val activity: FragmentActivity) {
                 .put("cardNumber", e.cardNumber).put("cardHolder", e.cardHolder).put("cvv2", e.cvv2)
                 .put("expiry", e.expiry).put("iban", e.iban).put("bankName", e.bankName).put("cardBackPhoto", e.cardBackPhoto)
                 .put("cardPin1", e.cardPin1).put("cardPin2", e.cardPin2)
-                .put("mobileBankPassword", e.mobileBankPassword).put("internetBankPassword", e.internetBankPassword).put("website", e.website))
+                .put("mobileBankPassword", e.mobileBankPassword).put("internetBankPassword", e.internetBankPassword).put("website", e.website)
+                .put("attachments", vaultAttachmentsJson(e.attachments)))
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
@@ -282,7 +299,8 @@ private class VaultStore(private val activity: FragmentActivity) {
                 .put("cardNumber", e.cardNumber).put("cardHolder", e.cardHolder).put("cvv2", e.cvv2)
                 .put("expiry", e.expiry).put("iban", e.iban).put("bankName", e.bankName).put("cardBackPhoto", e.cardBackPhoto)
                 .put("cardPin1", e.cardPin1).put("cardPin2", e.cardPin2)
-                .put("mobileBankPassword", e.mobileBankPassword).put("internetBankPassword", e.internetBankPassword).put("website", e.website))
+                .put("mobileBankPassword", e.mobileBankPassword).put("internetBankPassword", e.internetBankPassword).put("website", e.website)
+                .put("attachments", vaultAttachmentsJson(e.attachments)))
         }
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val portableKey = SecretKeySpec(derive(backupPassword, salt), "AES")
@@ -308,7 +326,7 @@ private class VaultStore(private val activity: FragmentActivity) {
                 (0 until oldHistory.length()).map { oldHistory.getString(it) }, o.optString("cardPhoto", ""),
                 o.optString("cardNumber", o.optString("username", "")), o.optString("cardHolder", ""),
                 o.optString("cvv2", ""), o.optString("expiry", ""), o.optString("iban", ""), o.optString("bankName", ""), o.optString("cardBackPhoto", ""),
-                o.optString("cardPin1", ""), o.optString("cardPin2", ""), o.optString("mobileBankPassword", ""), o.optString("internetBankPassword", ""), o.optString("website", ""))
+                o.optString("cardPin1", ""), o.optString("cardPin2", ""), o.optString("mobileBankPassword", ""), o.optString("internetBankPassword", ""), o.optString("website", ""), attachments = parseVaultAttachments(o))
         }    }
 
     /**
@@ -1793,10 +1811,24 @@ private fun VaultMainApp(activity: MainActivity) {
         var username by remember { mutableStateOf(editing?.username ?: "") }
         var secret by remember { mutableStateOf(editing?.secret ?: "") }
         var note by remember { mutableStateOf(editing?.note ?: "") }
+        var noteAttachments by remember { mutableStateOf(editing?.attachments ?: emptyList()) }
         var website by remember { mutableStateOf(editing?.website ?: "") }
         var cardPhoto by remember { mutableStateOf(editing?.cardPhoto ?: "") }
         var cardBackPhoto by remember { mutableStateOf(editing?.cardBackPhoto ?: "") }
         var scanningBackSide by remember { mutableStateOf(false) }
+        fun addNoteAttachment(uri: Uri) {
+            try {
+                val name = activity.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null } ?: "پیوست"
+                val mime = activity.contentResolver.getType(uri) ?: "application/octet-stream"
+                val bytes = activity.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("خواندن فایل ممکن نشد.")
+                require(bytes.isNotEmpty()) { "فایل خالی است." }
+                require(bytes.size <= 8 * 1024 * 1024) { "حجم هر پیوست باید حداکثر ۸ مگابایت باشد." }
+                noteAttachments = noteAttachments + VaultAttachment(name, mime, Base64.encodeToString(bytes, Base64.NO_WRAP))
+                Toast.makeText(activity, "پیوست به یادداشت امن اضافه شد.", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) { Toast.makeText(activity, "افزودن پیوست ناموفق بود: ${e.localizedMessage}", Toast.LENGTH_LONG).show() }
+        }
+        val noteImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::addNoteAttachment) }
+        val noteFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::addNoteAttachment) }
         val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
             if (uri != null) {
                 try {
@@ -1976,9 +2008,22 @@ private fun VaultMainApp(activity: MainActivity) {
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (category == "بانک و کارت بانکی") {
-                        OutlinedTextField(title, { title = it },
-                            label = { Text("عنوان؛ مثلاً بانک ملت") },
-                            singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(title, { title = it }, label = { Text("عنوان؛ مثلاً بانک ملت") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    } else if (category == "یادداشت امن") {
+                        OutlinedTextField(title, { title = it }, label = { Text("عنوان یادداشت") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(note, { note = it }, label = { Text("متن یادداشت خصوصی") }, minLines = 5, modifier = Modifier.fillMaxWidth())
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { noteImagePicker.launch(arrayOf("image/*")) }, modifier = Modifier.weight(1f)) { Icon(Icons.Filled.Image, null); Spacer(Modifier.width(6.dp)); Text("افزودن عکس") }
+                            OutlinedButton(onClick = { noteFilePicker.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f)) { Icon(Icons.Filled.AttachFile, null); Spacer(Modifier.width(6.dp)); Text("افزودن فایل") }
+                        }
+                        Text("فایل‌ها حداکثر ۸ مگابایت هستند و همراه متن در فضای رمزگذاری‌شده برنامه ذخیره می‌شوند.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                        noteAttachments.forEachIndexed { index, attachment ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(if (attachment.mimeType.startsWith("image/")) Icons.Filled.Image else Icons.Filled.InsertDriveFile, null, tint = Gold)
+                                Text(attachment.name, color = Cream, modifier = Modifier.weight(1f), maxLines = 1)
+                                IconButton(onClick = { noteAttachments = noteAttachments.filterIndexed { i, _ -> i != index } }) { Icon(Icons.Filled.DeleteOutline, "حذف پیوست", tint = Muted) }
+                            }
+                        }
                     } else {
                         val selectedBrand = detectServiceBrand(selectedService)
                         Box(Modifier.fillMaxWidth()) {
@@ -2267,12 +2312,13 @@ private fun VaultMainApp(activity: MainActivity) {
                         OutlinedTextField(website, { website = it }, label = { Text("آدرس وب‌سایت (اختیاری)") },
                             placeholder = { Text("مثلاً https://mail.google.com") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
-                    OutlinedTextField(note, { note = it }, label = { Text("توضیحات (اختیاری)") }, modifier = Modifier.fillMaxWidth())
+                    if (category != "یادداشت امن") OutlinedTextField(note, { note = it }, label = { Text("توضیحات (اختیاری)") }, modifier = Modifier.fillMaxWidth())
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
                     val isBankCard = category == "بانک و کارت بانکی"
+                    val isSecureNote = category == "یادداشت امن"
                     val hasBankData = cardNumber.isNotBlank() || cardPhoto.isNotBlank() || cardBackPhoto.isNotBlank() || cvv2.isNotBlank() || iban.isNotBlank() || expiry.isNotBlank() || cardPin1.isNotBlank() || cardPin2.isNotBlank() || mobileBankPassword.isNotBlank() || internetBankPassword.isNotBlank()
                     val resolvedBankName = bankName.ifBlank { detectIranBank(cardNumber)?.name.orEmpty() }
                     val resolvedTitle = title.ifBlank {
@@ -2282,6 +2328,7 @@ private fun VaultMainApp(activity: MainActivity) {
                         (cardNumber.isBlank() || isValidCardNumber(cardNumber)) &&
                         (iban.isBlank() || isValidIranianIban(iban)) &&
                         (cvv2.isBlank() || cvv2.length in 3..4)
+                    else if (isSecureNote) title.isNotBlank() && (note.isNotBlank() || noteAttachments.isNotEmpty())
                     else title.isNotBlank() && secret.isNotBlank())) {
                         val old = editing
                         val savedUsername = if (isBankCard) cardNumber else username
@@ -2292,7 +2339,8 @@ private fun VaultMainApp(activity: MainActivity) {
                             expiry = expiry, iban = iban, bankName = resolvedBankName, cardBackPhoto = cardBackPhoto,
                             cardPin1 = cardPin1, cardPin2 = cardPin2,
                             mobileBankPassword = mobileBankPassword, internetBankPassword = internetBankPassword,
-                            website = if (isBankCard) "" else website
+                            website = if (isBankCard || isSecureNote) "" else website,
+                            attachments = if (isSecureNote) noteAttachments else emptyList()
                         ) else old.copy(
                             title = savedTitle, category = category, username = savedUsername,
                             secret = secret, note = note, updatedAt = System.currentTimeMillis(), cardPhoto = cardPhoto,
@@ -2300,7 +2348,8 @@ private fun VaultMainApp(activity: MainActivity) {
                             expiry = expiry, iban = iban, bankName = resolvedBankName, cardBackPhoto = cardBackPhoto,
                             cardPin1 = cardPin1, cardPin2 = cardPin2,
                             mobileBankPassword = mobileBankPassword, internetBankPassword = internetBankPassword,
-                            website = if (isBankCard) "" else website,
+                            website = if (isBankCard || isSecureNote) "" else website,
+                            attachments = if (isSecureNote) noteAttachments else old.attachments,
                             history = if (secret != old.secret && secret.isNotBlank()) old.history + old.secret else old.history
                         )
                         try {
@@ -2313,7 +2362,7 @@ private fun VaultMainApp(activity: MainActivity) {
                             }
                             showAdd = false
                             editing = null
-                            Toast.makeText(activity, if (isBankCard) "اطلاعات کارت با موفقیت ذخیره شد." else "حساب کاربری با موفقیت ذخیره شد.", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(activity, when { isBankCard -> "اطلاعات کارت با موفقیت ذخیره شد."; isSecureNote -> "یادداشت امن با پیوست‌ها ذخیره شد."; else -> "حساب کاربری با موفقیت ذخیره شد." }, Toast.LENGTH_SHORT).show()
                         } catch (e: Exception) {
                             Toast.makeText(activity, "ذخیره ناموفق بود: ${e.localizedMessage ?: "خطای حافظه"}", Toast.LENGTH_LONG).show()
                         }
@@ -2629,7 +2678,29 @@ private fun EntryCard(entry: VaultEntry, reveal: Boolean, toggle: () -> Unit, ed
                 }
                 IconButton(onClick = edit) { Icon(Icons.Filled.Edit, "ویرایش", tint = Muted) }
             }
-            if (entry.username.isNotBlank()) {
+            if (entry.category == "یادداشت امن") {
+                Text(if (reveal) entry.note.ifBlank { "بدون متن" } else "محتوای یادداشت مخفی است؛ برای مشاهده لمس کنید.", color = Muted, style = MaterialTheme.typography.bodyMedium)
+                if (entry.attachments.isNotEmpty()) {
+                    Text("پیوست‌ها: ${entry.attachments.size}", color = Gold, style = MaterialTheme.typography.labelMedium)
+                    if (reveal) entry.attachments.forEach { attachment ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(if (attachment.mimeType.startsWith("image/")) Icons.Filled.Image else Icons.Filled.InsertDriveFile, null, tint = Gold)
+                            Text(attachment.name, color = Cream, modifier = Modifier.weight(1f), maxLines = 1)
+                            Text("${Base64.decode(attachment.dataBase64, Base64.NO_WRAP).size / 1024} KB", color = Muted, style = MaterialTheme.typography.labelSmall)
+                        }
+                        if (attachment.mimeType.startsWith("image/")) {
+                            val imageBytes = remember(attachment.dataBase64) { Base64.decode(attachment.dataBase64, Base64.NO_WRAP) }
+                            val imageBitmap = remember(attachment.dataBase64) { BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)?.asImageBitmap() }
+                            if (imageBitmap != null) Image(bitmap = imageBitmap, contentDescription = attachment.name, modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp), contentScale = ContentScale.Fit)
+                        }
+                        if (attachment.mimeType == "text/plain") {
+                            val textPreview = remember(attachment.dataBase64) { String(Base64.decode(attachment.dataBase64, Base64.NO_WRAP), Charsets.UTF_8) }
+                            Text(textPreview.take(1200), color = Muted, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                IconButton(onClick = toggle) { Icon(if (reveal) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, "نمایش یا مخفی‌سازی یادداشت", tint = Gold) }
+            } else if (entry.username.isNotBlank()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("شناسه: ${entry.username}", color = Muted, modifier = Modifier.weight(1f))
                     IconButton(onClick = { copyText("شناسه", entry.username) }) {
