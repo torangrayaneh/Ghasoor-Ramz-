@@ -52,6 +52,43 @@ jobs:
               "https://raw.githubusercontent.com/mehrnet/IranianBanks/main/logos/png/64x64/${bank}.png" \
               -o "app/src/main/res/drawable-nodpi/${drawable}.png"
           done
+          # App favicons are downloaded at build time and packaged in the APK.
+          # The installed application never requests them from the network.
+          while IFS='|' read -r name domain; do
+            curl -L --fail --silent --show-error --get \
+              --data-urlencode "domain_url=https://$domain" --data-urlencode "sz=128" \
+              "https://www.google.com/s2/favicons" \
+              -o "app/src/main/res/drawable-nodpi/service_${name}.png"
+            test -s "app/src/main/res/drawable-nodpi/service_${name}.png"
+          done <<'EOF'
+instagram|www.instagram.com
+gmail|mail.google.com
+yahoo|mail.yahoo.com
+outlook|outlook.live.com
+telegram|telegram.org
+whatsapp|whatsapp.com
+youtube|youtube.com
+facebook|facebook.com
+x|x.com
+netflix|netflix.com
+microsoft|microsoft.com
+icloud|icloud.com
+github|github.com
+linkedin|linkedin.com
+tiktok|tiktok.com
+discord|discord.com
+trustwallet|trustwallet.com
+metamask|metamask.io
+binance|binance.com
+coinbase|coinbase.com
+signal|signal.org
+spotify|spotify.com
+zoom|zoom.us
+dropbox|dropbox.com
+notion|notion.so
+canva|canva.com
+steam|steampowered.com
+EOF
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
