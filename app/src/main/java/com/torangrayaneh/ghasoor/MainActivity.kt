@@ -118,28 +118,30 @@ private fun isVaultAudio(attachment: VaultAttachment): Boolean =
         setOf("mp3", "m4a", "aac", "wav", "ogg", "3gp", "flac")
 
 private fun playVaultAudio(context: Context, attachment: VaultAttachment) {
-    var temp: File? = null
+    var audioFile: File? = null
     var player: MediaPlayer? = null
     try {
         val bytes = Base64.decode(attachment.dataBase64, Base64.NO_WRAP)
         val extension = attachment.name.substringAfterLast('.', "tmp")
             .lowercase().filter { it.isLetterOrDigit() }.take(8).ifBlank { "tmp" }
-        temp = File.createTempFile("vault-audio-", ".$extension", context.cacheDir)
-        temp.writeBytes(bytes)
-        player = MediaPlayer()
-        player.setDataSource(temp.absolutePath)
-        player.setOnCompletionListener { it.release(); temp.delete() }
-        player.setOnErrorListener { mp, _, _ ->
-            mp.release()
-            temp.delete()
+        val file = File.createTempFile("vault-audio-", ".$extension", context.cacheDir)
+        audioFile = file
+        file.writeBytes(bytes)
+        val activePlayer = MediaPlayer()
+        player = activePlayer
+        activePlayer.setDataSource(file.absolutePath)
+        activePlayer.setOnCompletionListener { finished -> finished.release(); file.delete() }
+        activePlayer.setOnErrorListener { failed, _, _ ->
+            failed.release()
+            file.delete()
             Toast.makeText(context, "پخش فایل صوتی ناموفق بود.", Toast.LENGTH_LONG).show()
             true
         }
-        player.setOnPreparedListener { it.start() }
-        player.prepareAsync()
+        activePlayer.setOnPreparedListener { prepared -> prepared.start() }
+        activePlayer.prepareAsync()
     } catch (e: Exception) {
         player?.release()
-        temp?.delete()
+        audioFile?.delete()
         Toast.makeText(context, "پخش فایل صوتی ناموفق بود: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
     }
 }
