@@ -61,34 +61,34 @@ jobs:
               -o "app/src/main/res/drawable-nodpi/service_${name}.png"
             test -s "app/src/main/res/drawable-nodpi/service_${name}.png"
           done <<'EOF'
-instagram|www.instagram.com
-gmail|mail.google.com
-yahoo|mail.yahoo.com
-outlook|outlook.live.com
-telegram|telegram.org
-whatsapp|whatsapp.com
-youtube|youtube.com
-facebook|facebook.com
-x|x.com
-netflix|netflix.com
-microsoft|microsoft.com
-icloud|icloud.com
-github|github.com
-linkedin|linkedin.com
-tiktok|tiktok.com
-discord|discord.com
-trustwallet|trustwallet.com
-metamask|metamask.io
-binance|binance.com
-coinbase|coinbase.com
-signal|signal.org
-spotify|spotify.com
-zoom|zoom.us
-dropbox|dropbox.com
-notion|notion.so
-canva|canva.com
-steam|steampowered.com
-EOF
+          instagram|www.instagram.com
+          gmail|mail.google.com
+          yahoo|mail.yahoo.com
+          outlook|outlook.live.com
+          telegram|telegram.org
+          whatsapp|whatsapp.com
+          youtube|youtube.com
+          facebook|facebook.com
+          x|x.com
+          netflix|netflix.com
+          microsoft|microsoft.com
+          icloud|icloud.com
+          github|github.com
+          linkedin|linkedin.com
+          tiktok|tiktok.com
+          discord|discord.com
+          trustwallet|trustwallet.com
+          metamask|metamask.io
+          binance|binance.com
+          coinbase|coinbase.com
+          signal|signal.org
+          spotify|spotify.com
+          zoom|zoom.us
+          dropbox|dropbox.com
+          notion|notion.so
+          canva|canva.com
+          steam|steampowered.com
+          EOF
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
