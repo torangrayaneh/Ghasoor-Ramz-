@@ -2658,10 +2658,13 @@ private fun EntryCard(entry: VaultEntry, reveal: Boolean, toggle: () -> Unit, ed
                 Text("عکس کارت بانکی ذخیره شده", color = Gold, style = MaterialTheme.typography.bodySmall)
             }
         }
-        if (entry.note.isNotBlank()) Text(entry.note, color = Muted, style = MaterialTheme.typography.bodySmall)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("بروزرسانی: ${date(entry.updatedAt)}", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
-            TextButton(onClick = delete) { Icon(Icons.Filled.DeleteOutline, null); Text("حذف") }
+        if (!isBankCard || bankExpanded) {
+            if (entry.note.isNotBlank()) Text(entry.note, color = Muted, style = MaterialTheme.typography.bodySmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("بروزرسانی: ${date(entry.updatedAt)}", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+                if (isBankCard) IconButton(onClick = edit) { Icon(Icons.Filled.Edit, "ویرایش کارت بانکی", tint = Muted) }
+                TextButton(onClick = delete) { Icon(Icons.Filled.DeleteOutline, null); Text("حذف") }
+            }
         }
     }
 }
