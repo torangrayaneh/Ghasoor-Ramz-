@@ -1829,6 +1829,22 @@ private fun VaultMainApp(activity: MainActivity) {
         }
         val noteImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::addNoteAttachment) }
         val noteFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::addNoteAttachment) }
+        val noteAudioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::addNoteAttachment) }
+        fun playNoteAudio(attachment: VaultAttachment) {
+            try {
+                val bytes = Base64.decode(attachment.dataBase64, Base64.NO_WRAP)
+                val temp = File.createTempFile("vault-audio-", ".tmp", activity.cacheDir)
+                temp.writeBytes(bytes)
+                val player = MediaPlayer()
+                player.setDataSource(temp.absolutePath)
+                player.setOnCompletionListener { it.release(); temp.delete() }
+                player.setOnErrorListener { mp, _, _ -> mp.release(); temp.delete(); true }
+                player.setOnPreparedListener { it.start() }
+                player.prepareAsync()
+            } catch (e: Exception) {
+                Toast.makeText(activity, "پخش فایل صوتی ناموفق بود: " + e.localizedMessage, Toast.LENGTH_LONG).show()
+            }
+        }
         val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
             if (uri != null) {
                 try {
@@ -2016,11 +2032,25 @@ private fun VaultMainApp(activity: MainActivity) {
                             OutlinedButton(onClick = { noteImagePicker.launch(arrayOf("image/*")) }, modifier = Modifier.weight(1f)) { Icon(Icons.Filled.Image, null); Spacer(Modifier.width(6.dp)); Text("افزودن عکس") }
                             OutlinedButton(onClick = { noteFilePicker.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f)) { Icon(Icons.Filled.AttachFile, null); Spacer(Modifier.width(6.dp)); Text("افزودن فایل") }
                         }
-                        Text("فایل‌ها حداکثر ۸ مگابایت هستند و همراه متن در فضای رمزگذاری‌شده برنامه ذخیره می‌شوند.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                        OutlinedButton(onClick = { noteAudioPicker.launch(arrayOf("audio/*")) }, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Filled.MusicNote, null); Spacer(Modifier.width(6.dp)); Text("افزودن فایل صوتی")
+                        }
+                        Text("محدودیت ثابت ۸ مگابایت حذف شده است؛ پیوست‌ها رمزگذاری و در پشتیبان نیز نگهداری می‌شوند. ظرفیت عملی به فضای آزاد گوشی و حافظه در دسترس برنامه بستگی دارد.", color = Muted, style = MaterialTheme.typography.labelSmall)
                         noteAttachments.forEachIndexed { index, attachment ->
+                            val isAudio = attachment.mimeType.startsWith("audio/") ||
+                                attachment.name.substringAfterLast('.', "").lowercase() in setOf("mp3", "m4a", "aac", "wav", "ogg", "3gp", "flac")
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(if (attachment.mimeType.startsWith("image/")) Icons.Filled.Image else Icons.Filled.InsertDriveFile, null, tint = Gold)
+                                Icon(
+                                    when {
+                                        attachment.mimeType.startsWith("image/") -> Icons.Filled.Image
+                                        isAudio -> Icons.Filled.MusicNote
+                                        else -> Icons.Filled.InsertDriveFile
+                                    }, null, tint = Gold
+                                )
                                 Text(attachment.name, color = Cream, modifier = Modifier.weight(1f), maxLines = 1)
+                                if (isAudio) IconButton(onClick = { playNoteAudio(attachment) }) {
+                                    Icon(Icons.Filled.PlayArrow, "پخش فایل صوتی", tint = Gold)
+                                }
                                 IconButton(onClick = { noteAttachments = noteAttachments.filterIndexed { i, _ -> i != index } }) { Icon(Icons.Filled.DeleteOutline, "حذف پیوست", tint = Muted) }
                             }
                         }
