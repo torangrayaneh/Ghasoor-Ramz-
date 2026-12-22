@@ -1848,6 +1848,8 @@ private fun VaultMainApp(activity: MainActivity) {
         var secret by remember { mutableStateOf(editing?.secret ?: "") }
         var note by remember { mutableStateOf(editing?.note ?: "") }
         var noteAttachments by remember { mutableStateOf(editing?.attachments ?: emptyList()) }
+        var isHandwritingOcrRunning by remember { mutableStateOf(false) }
+        val noteOcrScope = rememberCoroutineScope()
         var website by remember { mutableStateOf(editing?.website ?: "") }
         var cardPhoto by remember { mutableStateOf(editing?.cardPhoto ?: "") }
         var cardBackPhoto by remember { mutableStateOf(editing?.cardBackPhoto ?: "") }
@@ -1866,6 +1868,39 @@ private fun VaultMainApp(activity: MainActivity) {
         val noteImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::addNoteAttachment) }
         val noteFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::addNoteAttachment) }
         val noteAudioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::addNoteAttachment) }
+        val handwritingScanPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null && !isHandwritingOcrRunning) {
+                isHandwritingOcrRunning = true
+                addNoteAttachment(uri)
+                noteOcrScope.launch {
+                    try {
+                        val recognized = withContext(Dispatchers.IO) {
+                            val bitmap = activity.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                                ?: throw IllegalStateException("خواندن تصویر اسکن‌شده ممکن نشد.")
+                            try {
+                                val ratio = minOf(1f, 2600f / maxOf(bitmap.width, bitmap.height))
+                                val prepared = if (ratio < 1f) Bitmap.createScaledBitmap(
+                                    bitmap, (bitmap.width * ratio).toInt().coerceAtLeast(1),
+                                    (bitmap.height * ratio).toInt().coerceAtLeast(1), true
+                                ) else bitmap
+                                try { recognizePersianText(activity, prepared).trim() }
+                                finally { if (prepared !== bitmap) prepared.recycle() }
+                            } finally { bitmap.recycle() }
+                        }
+                        if (recognized.isBlank()) {
+                            Toast.makeText(activity, "متنی خوانده نشد؛ تصویر را واضح‌تر و مستقیم‌تر اسکن کنید.", Toast.LENGTH_LONG).show()
+                        } else {
+                            note = if (note.isBlank()) recognized else note.trimEnd() + "\n\n" + recognized
+                            Toast.makeText(activity, "متن استخراج شد؛ لطفاً آن را بازبینی و اصلاح کنید.", Toast.LENGTH_LONG).show()
+                        }
+                    } catch (e: Exception) {
+                        Toast.makeText(activity, "تبدیل تصویر به متن ناموفق بود: " + (e.localizedMessage ?: "خطای OCR"), Toast.LENGTH_LONG).show()
+                    } finally {
+                        isHandwritingOcrRunning = false
+                    }
+                }
+            }
+        }
         fun playNoteAudio(attachment: VaultAttachment) = playVaultAudio(activity, attachment)
         val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
             if (uri != null) {
@@ -2057,6 +2092,20 @@ private fun VaultMainApp(activity: MainActivity) {
                         OutlinedButton(onClick = { noteAudioPicker.launch(arrayOf("audio/*")) }, modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Filled.MusicNote, null); Spacer(Modifier.width(6.dp)); Text("افزودن فایل صوتی")
                         }
+                        OutlinedButton(
+                            onClick = { handwritingScanPicker.launch(arrayOf("image/*")) },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !isHandwritingOcrRunning
+                        ) {
+                            if (isHandwritingOcrRunning) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Gold, strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Filled.DocumentScanner, null)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (isHandwritingOcrRunning) "در حال تبدیل دست‌نویس به متن..." else "اسکن دست‌نویس و تبدیل به متن")
+                        }
+                        Text("تصویر را از دوربین یا گالری انتخاب کنید. تشخیص متن با موتور فارسیِ داخل برنامه و بدون اینترنت انجام می‌شود؛ متن استخراج‌شده قابل ویرایش است و تصویر اصلی نیز به پیوست یادداشت اضافه می‌شود. دقت تشخیص به خوانایی دست‌خط بستگی دارد.", color = Muted, style = MaterialTheme.typography.labelSmall)
                         Text("برای جلوگیری از فشار بیش از حد به حافظه، حجم هر پیوست حداکثر ۱۶ مگابایت است. پیوست‌ها همراه اطلاعات گاوصندوق رمزگذاری و در نسخه پشتیبان نگهداری می‌شوند.", color = Muted, style = MaterialTheme.typography.labelSmall)
                         noteAttachments.forEachIndexed { index, attachment ->
                             val isAudio = attachment.mimeType.startsWith("audio/") ||
