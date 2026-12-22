@@ -1868,6 +1868,44 @@ private fun VaultMainApp(activity: MainActivity) {
         val noteImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::addNoteAttachment) }
         val noteFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::addNoteAttachment) }
         val noteAudioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::addNoteAttachment) }
+        // Launch the device camera directly; image processing and OCR remain fully on-device.
+        val handwritingCamera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { captured ->
+            if (captured != null && !isHandwritingOcrRunning) {
+                isHandwritingOcrRunning = true
+                noteOcrScope.launch {
+                    try {
+                        val recognized = withContext(Dispatchers.IO) {
+                            val ratio = minOf(1f, 2600f / maxOf(captured.width, captured.height))
+                            val prepared = if (ratio < 1f) Bitmap.createScaledBitmap(
+                                captured, (captured.width * ratio).toInt().coerceAtLeast(1),
+                                (captured.height * ratio).toInt().coerceAtLeast(1), true
+                            ) else captured
+                            try { recognizePersianText(activity, prepared).trim() }
+                            finally { if (prepared !== captured) prepared.recycle() }
+                        }
+                        val output = ByteArrayOutputStream()
+                        captured.compress(Bitmap.CompressFormat.JPEG, 92, output)
+                        val bytes = output.toByteArray()
+                        require(bytes.isNotEmpty() && bytes.size <= 16 * 1024 * 1024) { "ذخیره تصویر دوربین ناموفق بود." }
+                        noteAttachments = noteAttachments + VaultAttachment(
+                            "دست‌نویس-".plus(System.currentTimeMillis()).plus(".jpg"), "image/jpeg",
+                            Base64.encodeToString(bytes, Base64.NO_WRAP)
+                        )
+                        if (recognized.isBlank()) {
+                            Toast.makeText(activity, "تصویری ذخیره شد اما متنی خوانده نشد؛ تصویر واضح‌تر و مستقیم‌تر بگیرید.", Toast.LENGTH_LONG).show()
+                        } else {
+                            note = if (note.isBlank()) recognized else note.trimEnd() + "\\n\\n" + recognized
+                            Toast.makeText(activity, "متن استخراج شد؛ لطفاً آن را بازبینی و اصلاح کنید.", Toast.LENGTH_LONG).show()
+                        }
+                    } catch (e: Exception) {
+                        Toast.makeText(activity, "پردازش تصویر دوربین ناموفق بود: " + (e.localizedMessage ?: "خطای OCR"), Toast.LENGTH_LONG).show()
+                    } finally {
+                        captured.recycle()
+                        isHandwritingOcrRunning = false
+                    }
+                }
+            }
+        }
         val handwritingScanPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null && !isHandwritingOcrRunning) {
                 isHandwritingOcrRunning = true
@@ -2092,19 +2130,28 @@ private fun VaultMainApp(activity: MainActivity) {
                         OutlinedButton(onClick = { noteAudioPicker.launch(arrayOf("audio/*")) }, modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Filled.MusicNote, null); Spacer(Modifier.width(6.dp)); Text("افزودن فایل صوتی")
                         }
-                        OutlinedButton(
-                            onClick = { handwritingScanPicker.launch(arrayOf("image/*")) },
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !isHandwritingOcrRunning
-                        ) {
-                            if (isHandwritingOcrRunning) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Gold, strokeWidth = 2.dp)
-                            } else {
-                                Icon(Icons.Filled.DocumentScanner, null)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { handwritingCamera.launch(null) },
+                                modifier = Modifier.weight(1f),
+                                enabled = !isHandwritingOcrRunning
+                            ) {
+                                Icon(Icons.Filled.PhotoCamera, null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("اسکن با دوربین")
                             }
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (isHandwritingOcrRunning) "در حال تبدیل دست‌نویس به متن..." else "اسکن دست‌نویس و تبدیل به متن")
+                            OutlinedButton(
+                                onClick = { handwritingScanPicker.launch(arrayOf("image/*")) },
+                                modifier = Modifier.weight(1f),
+                                enabled = !isHandwritingOcrRunning
+                            ) {
+                                if (isHandwritingOcrRunning) CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Gold, strokeWidth = 2.dp)
+                                else Icon(Icons.Filled.Image, null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("انتخاب از گالری")
+                            }
                         }
+                        if (isHandwritingOcrRunning) Text("در حال تبدیل دست‌نویس به متن...", color = Gold, style = MaterialTheme.typography.labelSmall)
                         Text("تصویر را از دوربین یا گالری انتخاب کنید. تشخیص متن با موتور فارسیِ داخل برنامه و بدون اینترنت انجام می‌شود؛ متن استخراج‌شده قابل ویرایش است و تصویر اصلی نیز به پیوست یادداشت اضافه می‌شود. دقت تشخیص به خوانایی دست‌خط بستگی دارد.", color = Muted, style = MaterialTheme.typography.labelSmall)
                         Text("برای جلوگیری از فشار بیش از حد به حافظه، حجم هر پیوست حداکثر ۱۶ مگابایت است. پیوست‌ها همراه اطلاعات گاوصندوق رمزگذاری و در نسخه پشتیبان نگهداری می‌شوند.", color = Muted, style = MaterialTheme.typography.labelSmall)
                         noteAttachments.forEachIndexed { index, attachment ->
