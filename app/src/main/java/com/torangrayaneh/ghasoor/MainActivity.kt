@@ -1239,7 +1239,7 @@ private fun recognizePersianText(context: Context, bitmap: Bitmap): String = syn
             Imgproc.cvtColor(src, gray, Imgproc.COLOR_RGBA2GRAY)
             val scale = if (gray.cols() < 1800) 1.7 else 1.25
             Imgproc.resize(gray, enlarged, Size(gray.cols() * scale, gray.rows() * scale), 0.0, 0.0, Imgproc.INTER_CUBIC)
-            val clahe = org.opencv.imgproc.CLAHE(2.2, Size(8.0, 8.0))
+            val clahe = Imgproc.createCLAHE(2.2, Size(8.0, 8.0))
             clahe.apply(enlarged, contrasted)
             val contrastBitmap = Bitmap.createBitmap(contrasted.cols(), contrasted.rows(), Bitmap.Config.ARGB_8888)
             Utils.matToBitmap(contrasted, contrastBitmap)
@@ -1255,7 +1255,7 @@ private fun recognizePersianText(context: Context, bitmap: Bitmap): String = syn
         }
         if (!api.init(root.absolutePath, "fas")) return@synchronized ""
         api.setVariable("preserve_interword_spaces", "1")
-        api.setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO)
+        api.setPageSegMode(3)
         var best = ""
         var bestScore = -1
         for (candidate in variants) {
