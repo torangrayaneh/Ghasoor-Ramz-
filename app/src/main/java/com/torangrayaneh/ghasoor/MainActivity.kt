@@ -585,7 +585,7 @@ private fun buildProtectedHtmlReport(entries: List<VaultEntry>, password: String
     cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
     val encrypted = cipher.doFinal(String(buildHtmlReport(entries), Charsets.UTF_8).toByteArray(Charsets.UTF_8))
     val shell = """<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>گزارش قفل‌شده گاوصندوق رمز من</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1220;color:#f4f0e6;font:16px Tahoma,Arial,sans-serif;padding:20px;box-sizing:border-box}.gate{width:min(440px,100%);box-sizing:border-box;background:#151f30;border:1px solid #6d572b;border-radius:20px;padding:24px;text-align:center}h1{color:#d6b36a;font-size:22px}p{color:#aab5c5;line-height:1.8}input{width:100%;box-sizing:border-box;padding:14px;border:1px solid #52627a;border-radius:10px;background:#0b1220;color:#fff;font-size:16px;margin:12px 0}button{width:100%;padding:14px;border:0;border-radius:10px;background:#d6b36a;color:#0b1220;font-weight:bold;font-size:16px}#error{color:#ff8585;min-height:24px}</style></head><body><main class="gate"><h1>گاوصندوق رمز من</h1><p>این گزارش با رمز اصلی برنامه رمزگذاری شده است. برای مشاهده، رمز اصلی را وارد کنید.</p><input id="pw" type="password" autocomplete="current-password" placeholder="رمز اصلی برنامه"><button id="open">باز کردن گزارش</button><p id="error" role="alert"></p><noscript>برای باز کردن این گزارش، JavaScript باید فعال باشد.</noscript></main>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1220;color:#f4f0e6;font:16px Tahoma,Arial,sans-serif;padding:20px;box-sizing:border-box}.gate{width:min(440px,100%);box-sizing:border-box;background:#151f30;border:1px solid #6d572b;border-radius:20px;padding:24px;text-align:center}h1{color:#d6b36a;font-size:22px}p{color:#aab5c5;line-height:1.8}input{width:100%;box-sizing:border-box;padding:14px;border:1px solid #52627a;border-radius:10px;background:#0b1220;color:#fff;font-size:16px;margin:12px 0}button{width:100%;padding:14px;border:0;border-radius:10px;background:#d6b36a;color:#0b1220;font-weight:bold;font-size:16px}#error{color:#ff8585;min-height:24px}</style></head><body><main class="gate"><h1>گاوصندوق رمز من</h1><p>این گزارش با رمز اصلی برنامه رمزگذاری شده است. برای مشاهده، رمز اصلی را وارد کنید.</p><input id="pw" type="password" autocomplete="current-password" placeholder="رمز اصلی برنامه"><button id="open">باز کردن گزارش</button><p id="error" role="alert"></p><noscript><p style="color:#ffcf79">این نمایشگر JavaScript را غیرفعال کرده است. فایل را از پوشه ذخیره‌شده با Chrome یا Edge باز کنید و JavaScript را فعال نگه دارید.</p></noscript></main>
 <script>
 const salt=Uint8Array.from(atob("${Base64.encodeToString(salt, Base64.NO_WRAP)}"),c=>c.charCodeAt(0));
 const iv=Uint8Array.from(atob("${Base64.encodeToString(iv, Base64.NO_WRAP)}"),c=>c.charCodeAt(0));
@@ -1333,8 +1333,31 @@ private fun VaultMainApp(activity: MainActivity) {
                         stream.write(bytes)
                         stream.flush()
                     } ?: throw IllegalStateException("ذخیره گزارش انجام نشد.")
-                    val format = if (requestCode == 1303) "HTML" else "Excel"
+                    val isHtml = requestCode == 1303
+                    val format = if (isHtml) "HTML" else "Excel"
                     Toast.makeText(activity, "گزارش $format با موفقیت ذخیره شد.", Toast.LENGTH_LONG).show()
+                    // Offer a real external viewer after saving. Android's document previewers
+                    // often disable JavaScript, which prevents the encrypted HTML report from
+                    // deriving its key and decrypting the report.
+                    val mimeType = if (isHtml) "text/html" else
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, mimeType)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    try {
+                        activity.startActivity(Intent.createChooser(
+                            viewIntent,
+                            if (isHtml) "باز کردن گزارش HTML با مرورگر" else "باز کردن گزارش Excel"
+                        ))
+                    } catch (_: Exception) {
+                        Toast.makeText(
+                            activity,
+                            if (isHtml) "فایل ذخیره شد؛ برای مشاهده آن را با Chrome یا Edge باز کنید."
+                            else "فایل ذخیره شد؛ برای مشاهده از Microsoft Excel استفاده کنید.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
                 } else if ((requestCode == 1303 || requestCode == 1304) && uri == null) {
                     Toast.makeText(activity, "ذخیره گزارش لغو شد.", Toast.LENGTH_SHORT).show()
                 } else if (requestCode == 1301 && uri == null) {
@@ -1638,7 +1661,7 @@ private fun VaultMainApp(activity: MainActivity) {
                                     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.Top) {
                                         Icon(Icons.Filled.WarningAmber, null, tint = Gold)
                                         Spacer(Modifier.width(8.dp))
-                                        Text("گزارش شامل رمزها و اطلاعات محرمانه است و بدون رمزگذاری ذخیره می‌شود. فقط در محل امن نگهداری کنید.", color = Cream, style = MaterialTheme.typography.bodySmall)
+                                        Text("هر دو خروجی با رمز اصلی برنامه رمزگذاری می‌شوند. برای مشاهده HTML از Chrome یا Edge با JavaScript فعال استفاده کنید؛ فایل Excel را با Microsoft Excel و رمز اصلی باز کنید. فایل‌ها حاوی اطلاعات محرمانه‌اند.", color = Cream, style = MaterialTheme.typography.bodySmall)
                                     }
                                 }
                                 Button(onClick = {
