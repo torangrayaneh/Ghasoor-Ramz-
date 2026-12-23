@@ -2124,7 +2124,7 @@ private fun VaultMainApp(activity: MainActivity) {
                         OutlinedTextField(title, { title = it }, label = { Text("عنوان یادداشت") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(note, { note = it }, label = { Text("متن یادداشت خصوصی") }, minLines = 5, modifier = Modifier.fillMaxWidth())
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { noteImagePicker.launch(arrayOf("image/*")) }, modifier = Modifier.weight(1f)) { Icon(Icons.Filled.Image, null); Spacer(Modifier.width(6.dp)); Text("افزودن عکس") }
+                            OutlinedButton(onClick = { handwritingScanPicker.launch(arrayOf("image/*")) }, modifier = Modifier.weight(1f), enabled = !isHandwritingOcrRunning) { Icon(Icons.Filled.Image, null); Spacer(Modifier.width(6.dp)); Text("افزودن عکس و استخراج متن") }
                             OutlinedButton(onClick = { noteFilePicker.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f)) { Icon(Icons.Filled.AttachFile, null); Spacer(Modifier.width(6.dp)); Text("افزودن فایل") }
                         }
                         OutlinedButton(onClick = { noteAudioPicker.launch(arrayOf("audio/*")) }, modifier = Modifier.fillMaxWidth()) {
