@@ -1868,7 +1868,7 @@ private fun VaultMainApp(activity: MainActivity) {
         val noteImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::addNoteAttachment) }
         val noteFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::addNoteAttachment) }
         val noteAudioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::addNoteAttachment) }
-        val handwritingScanPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val handwritingScanPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
             if (uri != null && !isHandwritingOcrRunning) {
                 isHandwritingOcrRunning = true
                 addNoteAttachment(uri)
@@ -2086,7 +2086,7 @@ private fun VaultMainApp(activity: MainActivity) {
                         OutlinedTextField(title, { title = it }, label = { Text("عنوان یادداشت") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(note, { note = it }, label = { Text("متن یادداشت خصوصی") }, minLines = 5, modifier = Modifier.fillMaxWidth())
                         OutlinedButton(
-                            onClick = { handwritingScanPicker.launch(arrayOf("image/*")) },
+                            onClick = { handwritingScanPicker.launch("image/*") },
                             modifier = Modifier.fillMaxWidth(),
                             enabled = !isHandwritingOcrRunning
                         ) {
@@ -2098,7 +2098,7 @@ private fun VaultMainApp(activity: MainActivity) {
                         if (isHandwritingOcrRunning) Text("در حال پردازش تصویر و استخراج متن...", color = Gold, style = MaterialTheme.typography.labelSmall)
                         Text("تصویر را فقط از گالری انتخاب کنید. استخراج متن با موتور فارسیِ داخل برنامه و بدون اینترنت انجام می‌شود؛ متن استخراج‌شده قابل ویرایش است و تصویر اصلی نیز به پیوست یادداشت اضافه می‌شود. تشخیص دست‌خط پیوسته ممکن است دقیق نباشد و به خوانایی تصویر بستگی دارد.", color = Muted, style = MaterialTheme.typography.labelSmall)
                         if (isHandwritingOcrRunning) Text("در حال تبدیل دست‌نویس به متن...", color = Gold, style = MaterialTheme.typography.labelSmall)
-                        Text("تصویر را از دوربین یا گالری انتخاب کنید. تشخیص متن با موتور فارسیِ داخل برنامه و بدون اینترنت انجام می‌شود؛ متن استخراج‌شده قابل ویرایش است و تصویر اصلی نیز به پیوست یادداشت اضافه می‌شود. دقت تشخیص به خوانایی دست‌خط بستگی دارد.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                        Text("فقط از گالری تصویر انتخاب کنید. متن پس از پردازش آفلاین در کادر یادداشت قرار می‌گیرد و قابل ویرایش است.", color = Muted, style = MaterialTheme.typography.labelSmall)
                         Text("برای جلوگیری از فشار بیش از حد به حافظه، حجم هر پیوست حداکثر ۱۶ مگابایت است. پیوست‌ها همراه اطلاعات گاوصندوق رمزگذاری و در نسخه پشتیبان نگهداری می‌شوند.", color = Muted, style = MaterialTheme.typography.labelSmall)
                         noteAttachments.forEachIndexed { index, attachment ->
                             val isAudio = attachment.mimeType.startsWith("audio/") ||
