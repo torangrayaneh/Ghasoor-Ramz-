@@ -1209,7 +1209,7 @@ private fun parseCardOcrText(rawText: String): CardOcrFields {
 
 private val tesseractLock = Any()
 
-/** Offline Persian OCR; the fas model is bundled into the APK by the Android build workflow. */
+/** Offline Persian OCR with multi-pass image enhancement for handwritten notes. */
 private fun recognizePersianText(context: Context, bitmap: Bitmap): String = synchronized(tesseractLock) {
     val root = File(context.filesDir, "persian_ocr")
     val tessdata = File(root, "tessdata")
@@ -1223,14 +1223,55 @@ private fun recognizePersianText(context: Context, bitmap: Bitmap): String = syn
         } catch (_: Exception) { return@synchronized "" }
     }
     val api = TessBaseAPI()
+    val variants = ArrayList<Bitmap>()
     try {
+        // Keep the original as a fallback, then create enlarged grayscale and
+        // locally-contrasted variants. Handwritten ink often disappears with
+        // a single global threshold, so use adaptive threshold as a separate pass.
+        variants.add(bitmap)
+        val src = Mat()
+        val gray = Mat()
+        val enlarged = Mat()
+        val contrasted = Mat()
+        val adaptive = Mat()
+        try {
+            Utils.bitmapToMat(bitmap, src)
+            Imgproc.cvtColor(src, gray, Imgproc.COLOR_RGBA2GRAY)
+            val scale = if (gray.cols() < 1800) 1.7 else 1.25
+            Imgproc.resize(gray, enlarged, Size(gray.cols() * scale, gray.rows() * scale), 0.0, 0.0, Imgproc.INTER_CUBIC)
+            val clahe = org.opencv.imgproc.CLAHE(2.2, Size(8.0, 8.0))
+            clahe.apply(enlarged, contrasted)
+            val contrastBitmap = Bitmap.createBitmap(contrasted.cols(), contrasted.rows(), Bitmap.Config.ARGB_8888)
+            Utils.matToBitmap(contrasted, contrastBitmap)
+            variants.add(contrastBitmap)
+            Imgproc.adaptiveThreshold(contrasted, adaptive, 255.0, Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C, Imgproc.THRESH_BINARY, 31, 11.0)
+            val adaptiveBitmap = Bitmap.createBitmap(adaptive.cols(), adaptive.rows(), Bitmap.Config.ARGB_8888)
+            Utils.matToBitmap(adaptive, adaptiveBitmap)
+            variants.add(adaptiveBitmap)
+        } catch (_: Exception) {
+            // OpenCV is an enhancement only; OCR must still run on the original.
+        } finally {
+            src.release(); gray.release(); enlarged.release(); contrasted.release(); adaptive.release()
+        }
         if (!api.init(root.absolutePath, "fas")) return@synchronized ""
         api.setVariable("preserve_interword_spaces", "1")
-        api.setImage(bitmap)
-        api.getUTF8Text().orEmpty()
+        api.setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO)
+        var best = ""
+        var bestScore = -1
+        for (candidate in variants) {
+            try {
+                api.setImage(candidate)
+                val text = api.getUTF8Text().orEmpty().trim()
+                val persianCount = text.count { it in '\u0600'..'\u06FF' }
+                val score = persianCount * 4 + text.count { it.isLetterOrDigit() } + text.length / 20
+                if (score > bestScore) { bestScore = score; best = text }
+            } catch (_: Exception) { }
+        }
+        best
     } catch (_: Exception) {
         ""
     } finally {
+        variants.drop(1).forEach { try { it.recycle() } catch (_: Exception) { } }
         try { api.end() } catch (_: Exception) { }
     }
 }
