@@ -1871,20 +1871,28 @@ private fun VaultMainApp(activity: MainActivity) {
         var secret by remember { mutableStateOf(editing?.secret ?: "") }
         var note by remember { mutableStateOf(editing?.note ?: "") }
         var noteAttachments by remember { mutableStateOf(editing?.attachments ?: emptyList()) }
+        var isSavingEntry by remember { mutableStateOf(false) }
         var website by remember { mutableStateOf(editing?.website ?: "") }
         var cardPhoto by remember { mutableStateOf(editing?.cardPhoto ?: "") }
         var cardBackPhoto by remember { mutableStateOf(editing?.cardBackPhoto ?: "") }
         var scanningBackSide by remember { mutableStateOf(false) }
         fun addNoteAttachment(uri: Uri) {
-            try {
-                val name = activity.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null } ?: "پیوست"
-                val mime = activity.contentResolver.getType(uri) ?: "application/octet-stream"
-                val bytes = activity.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("خواندن فایل ممکن نشد.")
-                require(bytes.isNotEmpty()) { "فایل خالی است." }
-                require(bytes.size <= 16 * 1024 * 1024) { "حجم هر پیوست در این نسخه حداکثر ۱۶ مگابایت است." }
-                noteAttachments = noteAttachments + VaultAttachment(name, mime, Base64.encodeToString(bytes, Base64.NO_WRAP))
-                Toast.makeText(activity, "پیوست به یادداشت امن اضافه شد.", Toast.LENGTH_SHORT).show()
-            } catch (e: Exception) { Toast.makeText(activity, "افزودن پیوست ناموفق بود: ${e.localizedMessage}", Toast.LENGTH_LONG).show() }
+            serviceScope.launch {
+                try {
+                    val attachment = withContext(Dispatchers.IO) {
+                        val name = activity.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null } ?: "پیوست"
+                        val mime = activity.contentResolver.getType(uri) ?: "application/octet-stream"
+                        val bytes = activity.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("خواندن فایل ممکن نشد.")
+                        require(bytes.isNotEmpty()) { "فایل خالی است." }
+                        require(bytes.size <= 16 * 1024 * 1024) { "حجم هر پیوست در این نسخه حداکثر ۱۶ مگابایت است." }
+                        VaultAttachment(name, mime, Base64.encodeToString(bytes, Base64.NO_WRAP))
+                    }
+                    noteAttachments = noteAttachments + attachment
+                    Toast.makeText(activity, "پیوست به یادداشت امن اضافه شد.", Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) {
+                    Toast.makeText(activity, "افزودن پیوست ناموفق بود: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                }
+            }
         }
         val noteImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::addNoteAttachment) }
         val noteFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::addNoteAttachment) }
@@ -2385,66 +2393,82 @@ private fun VaultMainApp(activity: MainActivity) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    val isBankCard = category == "بانک و کارت بانکی"
-                    val isSecureNote = category == "یادداشت امن"
-                    val hasBankData = cardNumber.isNotBlank() || cardPhoto.isNotBlank() || cardBackPhoto.isNotBlank() || cvv2.isNotBlank() || iban.isNotBlank() || expiry.isNotBlank() || cardPin1.isNotBlank() || cardPin2.isNotBlank() || mobileBankPassword.isNotBlank() || internetBankPassword.isNotBlank()
-                    val resolvedBankName = bankName.ifBlank { detectIranBank(cardNumber)?.name.orEmpty() }
-                    val resolvedTitle = title.ifBlank {
-                        resolvedBankName.ifBlank { "کارت بانکی ${cardNumber.takeLast(4).ifBlank { "جدید" }}" }
-                    }
-                    if ((if (isBankCard) hasBankData &&
-                        (cardNumber.isBlank() || isValidCardNumber(cardNumber)) &&
-                        (iban.isBlank() || isValidIranianIban(iban)) &&
-                        (cvv2.isBlank() || cvv2.length in 3..4)
-                    else if (isSecureNote) title.isNotBlank() && (note.isNotBlank() || noteAttachments.isNotEmpty())
-                    else title.isNotBlank() && secret.isNotBlank())) {
-                        val old = editing
-                        val savedUsername = if (isBankCard) cardNumber else username
-                        val savedTitle = if (isBankCard) resolvedTitle else title
-                        val updated = if (old == null) VaultEntry(
-                            savedTitle, category, savedUsername, secret, note, cardPhoto = cardPhoto,
-                            cardNumber = cardNumber, cardHolder = cardHolder, cvv2 = cvv2,
-                            expiry = expiry, iban = iban, bankName = resolvedBankName, cardBackPhoto = cardBackPhoto,
-                            cardPin1 = cardPin1, cardPin2 = cardPin2,
-                            mobileBankPassword = mobileBankPassword, internetBankPassword = internetBankPassword,
-                            website = if (isBankCard || isSecureNote) "" else website,
-                            attachments = if (isSecureNote) noteAttachments else emptyList()
-                        ) else old.copy(
-                            title = savedTitle, category = category, username = savedUsername,
-                            secret = secret, note = note, updatedAt = System.currentTimeMillis(), cardPhoto = cardPhoto,
-                            cardNumber = cardNumber, cardHolder = cardHolder, cvv2 = cvv2,
-                            expiry = expiry, iban = iban, bankName = resolvedBankName, cardBackPhoto = cardBackPhoto,
-                            cardPin1 = cardPin1, cardPin2 = cardPin2,
-                            mobileBankPassword = mobileBankPassword, internetBankPassword = internetBankPassword,
-                            website = if (isBankCard || isSecureNote) "" else website,
-                            attachments = if (isSecureNote) noteAttachments else old.attachments,
-                            history = if (secret != old.secret && secret.isNotBlank()) old.history + old.secret else old.history
-                        )
-                        try {
-                            val newEntries = if (old == null) entries + updated else entries.map { if (it == old) updated else it }
-                            store.save(newEntries)
-                            entries = newEntries
-                            if (sessionBackupPassword.isNotBlank()) {
-                                try { store.writeAutomaticBackup(entries, sessionBackupPassword) }
-                                catch (_: Exception) { backupMessage = "اطلاعات ذخیره شد؛ تهیه پشتیبان خودکار ناموفق بود." }
-                            }
-                            showAdd = false
-                            editing = null
-                            Toast.makeText(activity, when { isBankCard -> "اطلاعات کارت با موفقیت ذخیره شد."; isSecureNote -> "یادداشت امن با پیوست‌ها ذخیره شد."; else -> "حساب کاربری با موفقیت ذخیره شد." }, Toast.LENGTH_SHORT).show()
-                        } catch (e: Exception) {
-                            Toast.makeText(activity, "ذخیره ناموفق بود: ${e.localizedMessage ?: "خطای حافظه"}", Toast.LENGTH_LONG).show()
+                TextButton(
+                    enabled = !isSavingEntry,
+                    onClick = {
+                        if (isSavingEntry) return@TextButton
+                        val isBankCard = category == "بانک و کارت بانکی"
+                        val isSecureNote = category == "یادداشت امن"
+                        val hasBankData = cardNumber.isNotBlank() || cardPhoto.isNotBlank() || cardBackPhoto.isNotBlank() || cvv2.isNotBlank() || iban.isNotBlank() || expiry.isNotBlank() || cardPin1.isNotBlank() || cardPin2.isNotBlank() || mobileBankPassword.isNotBlank() || internetBankPassword.isNotBlank()
+                        val resolvedBankName = bankName.ifBlank { detectIranBank(cardNumber)?.name.orEmpty() }
+                        val resolvedTitle = title.ifBlank {
+                            resolvedBankName.ifBlank { "کارت بانکی ${cardNumber.takeLast(4).ifBlank { "جدید" }}" }
                         }
-                    } else {
-                        Toast.makeText(activity, when {
-                            cardNumber.isNotBlank() && !isValidCardNumber(cardNumber) -> "شماره کارت معتبر نیست؛ رقم‌ها را بررسی کنید."
-                            iban.isNotBlank() && !isValidIranianIban(iban) -> "شماره شبا معتبر نیست؛ اصلاح کنید."
-                            cvv2.isNotBlank() && cvv2.length !in 3..4 -> "CVV2 باید ۳ یا ۴ رقم باشد."
-                            title.isBlank() -> "عنوان را وارد کنید."
-                            else -> "حداقل شماره کارت یا عکس کارت را وارد کنید."
-                        }, Toast.LENGTH_SHORT).show()
+                        if ((if (isBankCard) hasBankData &&
+                            (cardNumber.isBlank() || isValidCardNumber(cardNumber)) &&
+                            (iban.isBlank() || isValidIranianIban(iban)) &&
+                            (cvv2.isBlank() || cvv2.length in 3..4)
+                        else if (isSecureNote) title.isNotBlank() && (note.isNotBlank() || noteAttachments.isNotEmpty())
+                        else title.isNotBlank() && secret.isNotBlank())) {
+                            val old = editing
+                            val savedUsername = if (isBankCard) cardNumber else username
+                            val savedTitle = if (isBankCard) resolvedTitle else title
+                            val updated = if (old == null) VaultEntry(
+                                savedTitle, category, savedUsername, secret, note, cardPhoto = cardPhoto,
+                                cardNumber = cardNumber, cardHolder = cardHolder, cvv2 = cvv2,
+                                expiry = expiry, iban = iban, bankName = resolvedBankName, cardBackPhoto = cardBackPhoto,
+                                cardPin1 = cardPin1, cardPin2 = cardPin2,
+                                mobileBankPassword = mobileBankPassword, internetBankPassword = internetBankPassword,
+                                website = if (isBankCard || isSecureNote) "" else website,
+                                attachments = if (isSecureNote) noteAttachments else emptyList()
+                            ) else old.copy(
+                                title = savedTitle, category = category, username = savedUsername,
+                                secret = secret, note = note, updatedAt = System.currentTimeMillis(), cardPhoto = cardPhoto,
+                                cardNumber = cardNumber, cardHolder = cardHolder, cvv2 = cvv2,
+                                expiry = expiry, iban = iban, bankName = resolvedBankName, cardBackPhoto = cardBackPhoto,
+                                cardPin1 = cardPin1, cardPin2 = cardPin2,
+                                mobileBankPassword = mobileBankPassword, internetBankPassword = internetBankPassword,
+                                website = if (isBankCard || isSecureNote) "" else website,
+                                attachments = if (isSecureNote) noteAttachments else old.attachments,
+                                history = if (secret != old.secret && secret.isNotBlank()) old.history + old.secret else old.history
+                            )
+                            val newEntries = if (old == null) entries + updated else entries.map { if (it == old) updated else it }
+                            isSavingEntry = true
+                            serviceScope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { store.save(newEntries) }
+                                    entries = newEntries
+                                    if (sessionBackupPassword.isNotBlank()) {
+                                        try {
+                                            withContext(Dispatchers.IO) { store.writeAutomaticBackup(newEntries, sessionBackupPassword) }
+                                        } catch (_: Exception) {
+                                            backupMessage = "اطلاعات ذخیره شد؛ تهیه پشتیبان خودکار ناموفق بود."
+                                        }
+                                    }
+                                    showAdd = false
+                                    editing = null
+                                    Toast.makeText(activity, when {
+                                        isBankCard -> "اطلاعات کارت با موفقیت ذخیره شد."
+                                        isSecureNote -> "یادداشت امن با پیوست‌ها ذخیره شد."
+                                        else -> "حساب کاربری با موفقیت ذخیره شد."
+                                    }, Toast.LENGTH_SHORT).show()
+                                } catch (e: Exception) {
+                                    Toast.makeText(activity, "ذخیره ناموفق بود: ${e.localizedMessage ?: "خطای حافظه"}", Toast.LENGTH_LONG).show()
+                                } finally {
+                                    isSavingEntry = false
+                                }
+                            }
+                        } else {
+                            Toast.makeText(activity, when {
+                                cardNumber.isNotBlank() && !isValidCardNumber(cardNumber) -> "شماره کارت معتبر نیست؛ رقم‌ها را بررسی کنید."
+                                iban.isNotBlank() && !isValidIranianIban(iban) -> "شماره شبا معتبر نیست؛ اصلاح کنید."
+                                cvv2.isNotBlank() && cvv2.length !in 3..4 -> "CVV2 باید ۳ یا ۴ رقم باشد."
+                                title.isBlank() -> "عنوان را وارد کنید."
+                                else -> "حداقل شماره کارت یا عکس کارت را وارد کنید."
+                            }, Toast.LENGTH_SHORT).show()
+                        }
                     }
-                }) { Text("ذخیره امن") }
+                ) { Text(if (isSavingEntry) "در حال ذخیره..." else "ذخیره امن") }
             },
             dismissButton = { TextButton(onClick = { showAdd = false; editing = null }) { Text("انصراف") } }
         )
