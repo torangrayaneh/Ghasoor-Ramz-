@@ -369,7 +369,7 @@ private class VaultStore(private val activity: FragmentActivity) {
      * A stable filename is updated in place so repeated saves do not fill storage.
      * On Android 10+ the Downloads entry survives uninstalling this app.
      */
-    fun writeAutomaticBackup(entries: List<VaultEntry>, backupPassword: String) {
+    fun writeAutomaticBackup(entries: List<VaultEntry>, backupPassword: String, requestedName: String = "GhasoorRamz-AutoBackup") {
         require(backupPassword.length >= 6) { "رمز اصلی برای پشتیبان‌گیری کافی نیست." }
 
         // Build and decrypt-check the complete archive before touching the previous backup.
@@ -381,7 +381,8 @@ private class VaultStore(private val activity: FragmentActivity) {
         val checkedEntries = restorePortableBackup(bytes, backupPassword)
         require(checkedEntries.size == entries.size) { "بررسی محتوای پشتیبان ناموفق بود." }
 
-        val fileName = "GhasoorRamz-AutoBackup.gvb"
+        val safeBaseName = requestedName.trim().substringBeforeLast(".gvb").replace(Regex("[^\\p{L}\\p{N} _-]"), "_").trim().ifBlank { "GhasoorRamz-Backup" }.take(64)
+        val fileName = "$safeBaseName.gvb"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = activity.contentResolver
             val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
@@ -1312,6 +1313,7 @@ private fun VaultMainApp(activity: MainActivity) {
     var showBackupDialog by remember { mutableStateOf(false) }
     var sessionBackupPassword by remember { mutableStateOf("") }
     var backupMessage by remember { mutableStateOf("") }
+    var backupFileName by remember { mutableStateOf("GhasoorRamz-Backup") }
     var pendingBackup by remember { mutableStateOf<ByteArray?>(null) }
     var pendingReport by remember { mutableStateOf<ByteArray?>(null) }
     DisposableEffect(activity) {
@@ -1788,6 +1790,7 @@ private fun VaultMainApp(activity: MainActivity) {
                         "برای هر عملیات فقط اثر انگشت تأیید می‌شود. فایل پشتیبان با رمز اصلی برنامه رمزگذاری می‌شود و نیازی به رمز جداگانه ندارد.",
                         color = Muted
                     )
+                    OutlinedTextField(value = backupFileName, onValueChange = { backupFileName = it }, label = { Text("نام فایل پشتیبان") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     if (backupMessage.isNotBlank()) {
                         Text(
                             backupMessage,
@@ -1804,8 +1807,8 @@ private fun VaultMainApp(activity: MainActivity) {
                         } else {
                             authenticateBackup("تأیید اثر انگشت برای پشتیبان‌گیری") {
                                 try {
-                                    store.writeAutomaticBackup(entries, sessionBackupPassword)
-                                    backupMessage = "پشتیبان‌گیری با موفقیت انجام شد."
+                                    store.writeAutomaticBackup(entries, sessionBackupPassword, backupFileName)
+                                    backupMessage = "پشتیبان‌گیری با نام $backupFileName.gvb با موفقیت انجام شد."
                                     Toast.makeText(activity, backupMessage, Toast.LENGTH_LONG).show()
                                     showBackupDialog = false
                                 } catch (e: Exception) {
@@ -1846,7 +1849,9 @@ private fun VaultMainApp(activity: MainActivity) {
                 Text("گاوصندوق رمز من", color = Gold, fontWeight = FontWeight.Bold)
                 Text("برنامه‌نویس: kasra yarahmadi")
                 Text("ایمیل: torangrayaneh@gmail.com", color = Cream)
-                Text("نسخه ۲.۱ — اسکن دقیق‌تر کارت، جستجو و کپی سریع", color = Muted)
+                Text("شماره نسخه: ${BuildConfig.VERSION_NAME}", color = Muted)
+                Text("شماره ساخت: ${BuildConfig.VERSION_CODE}", color = Muted)
+                Text("به‌روزرسانی: نصب فایل APK جدید با حفظ اطلاعات", color = Muted)
                 Text("اطلاعات گاوصندوق روی دستگاه و به‌صورت رمزگذاری‌شده نگهداری می‌شود. برای یافتن سایت و لوگوی سرویس‌ها، فقط نام سرویس یا دامنه عمومی درخواست می‌شود؛ رمزها و اطلاعات حساب ارسال نمی‌شوند.", color = Muted, style = MaterialTheme.typography.bodySmall)
             } },
             confirmButton = { TextButton(onClick = { showAbout = false }) { Text("بستن") } })
